@@ -1,35 +1,82 @@
-name: CloudTone iOS 27 unsigned IPA
+name: Check iOS 27 layouts
 on:
-  workflow_dispatch:
   push:
-    branches: ['cloudtone-build', 'cloudtone-build-*']
-    paths:
-      - 'CloudTone/**'
-      - 'CloudTone.xcodeproj/**'
-      - 'Info.plist'
-      - 'scripts/**'
-      - '.github/workflows/unsigned-ipa.yml'
-
+    branches: ['cloudtone-build-layout14*']
 permissions:
   contents: read
-
 jobs:
-  build:
+  layout:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compile and check the unsigned device app
-        run: bash scripts/unsigned-ipa.sh
-      - name: Save IPA and SHA-256
-        uses: actions/upload-artifact@v4
+      - name: Compile a simulator-only preview with a sample library
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list devices available | grep iPhone | head -25 || true
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("CloudTone/Account.swift")
+          p.write_text(p.read_text()+'''
+          extension Account {
+              func sampleLibrary() {
+                  let urls = ["https://p1.music.126.net/J5Gf2W1XSuwOS0gegA9ryA==/109951168645398914.jpg",
+                              "https://p1.music.126.net/NaSOolKiCwxsljTiMWImTg==/109951169058725193.jpg",
+                              "https://p1.music.126.net/JgsoYaJgE6lJhTJ6yEghog==/109951168645396491.jpg"]
+                  profile = Profile(userId: 1, nickname: "云听 · 布局测试", avatarUrl: nil, vipType: 1)
+                  lists = [Playlist(id: 1, name: "我的歌单", coverImgUrl: urls[1], trackCount: 10, userId: 1),
+                           Playlist(id: 2, name: "我的收藏", coverImgUrl: urls[0], trackCount: 11, userId: 2)]
+                  for i in 0..<20 {
+                      likedSongs.append(Song(id: i, name: "测试歌曲 " + String(i+1), artist: "测试歌手", album: "测试专辑", art: URL(string: urls[i % 3]), seconds: 123))
+                  }
+              }
+          }
+          ''')
+          p=Path('CloudTone/Player.swift')
+          p.write_text(p.read_text().replace('        restore()', '''        account.sampleLibrary()
+                  let songs = account.likedSongs
+                  queue.load(songs, startingAt: songs[0])'''))
+          p=Path('CloudTone/CloudToneApp.swift')
+          s=p.read_text().replace('    var body: some Scene {','''    @State private var screen = CommandLine.arguments.contains("discover") ? 0 : 1
+              var body: some Scene {''').replace('TabView {','TabView(selection: $screen) {')
+          for index,icon in enumerate(['music.note.house.fill','person.crop.circle.fill','magnifyingglass']):
+              s=s.replace('systemImage: "'+icon+'") {\n                    NavigationStack','systemImage: "'+icon+'", value: '+str(index)+') {\n                    NavigationStack')
+          assert s.count(', value: ')>=3
+          s=s.replace('NavigationStack { Library() }','''NavigationStack {
+                                  if CommandLine.arguments.contains("tracks") {
+                                      TrackList(songs: player.account.likedSongs, newestFirst: true).navigationTitle("我喜欢的音乐")
+                                  } else { Library() }
+                              }''')
+          p.write_text(s)
+          PY
+          xcodebuild build -project CloudTone.xcodeproj -scheme CloudTone -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/DD" \
+            IPHONEOS_DEPLOYMENT_TARGET=27.0 COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=NO -quiet
+      - name: Capture views on Air, compact and Max screens
+        run: |
+          set -euo pipefail
+          mkdir -p images
+          for model in "iPhone Air" "iPhone 16e" "iPhone 17 Pro Max"; do
+            echo "$model"
+            phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next((d["udid"] for k,ds in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS-27" in k for d in ds if d["name"]==sys.argv[1]), ""))' "$model")
+            if [[ -z "$phone" ]]; then echo "Device unavailable"; continue; fi
+            xcrun simctl boot "$phone"
+            xcrun simctl bootstatus "$phone" -b
+            xcrun simctl install "$phone" "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator/CloudTone.app"
+            for section in discover library tracks; do
+              xcrun simctl launch --terminate-running-process "$phone" com.example.CloudTone "$section" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+              sleep 9
+              xcrun simctl io "$phone" screenshot "images/$model-$section.png"
+            done
+            xcrun simctl shutdown "$phone"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: CloudTone-unsigned
-          path: |
-            build/CloudTone-unsigned.ipa
-            build/CloudTone-unsigned.ipa.sha256
+          name: Layouts
+          path: images/
+          retention-days: 2
           if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
