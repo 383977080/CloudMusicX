@@ -1,7 +1,7 @@
 import Foundation
 
-struct PlayQueue {
-    enum Mode: CaseIterable {
+struct PlayQueue: Codable {
+    enum Mode: String, Codable, CaseIterable {
         case sequential, repeatAll, repeatOne
         var icon: String {
             switch self {
@@ -54,5 +54,17 @@ struct PlayQueue {
         if automatic && mode == .sequential && !songs.indices.contains(next) { return false }
         index = (next + songs.count) % songs.count
         return true
+    }
+}
+
+struct PlaybackSnapshot: Codable {
+    let queue: PlayQueue
+    let gateway: String
+    let position: Double
+
+    var resumeTime: Double {
+        guard let song = queue.current, position.isFinite, position > 0,
+              song.seconds <= 0 || position < song.seconds - 2 else { return 0 }
+        return position
     }
 }

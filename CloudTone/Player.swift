@@ -26,11 +26,52 @@ final class Player {
         account.logout()
         stopItem()
         queue = PlayQueue()
+        clearResume()
         media.nowPlayingInfoCenter.nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func toggleShuffle() { queue.shuffle() }
+    func toggleShuffle() { queue.shuffle(); checkpoint(force: true); publish() }
+
+    @ObservationIgnored private var savedSecond = -1
+    @ObservationIgnored private var restoring = false
+    private static let snapshotKey = "lastPlayback.v1"
+
+    private func clearResume() {
+        UserDefaults.standard.removeObject(forKey: Self.snapshotKey)
+        UserDefaults.standard.set(true, forKey: "playbackMigrated")
+        savedSecond = -1
+        restoring = false
+    }
+
+    private func restore() {
+        let prefs = UserDefaults.standard
+        if let data = prefs.data(forKey: Self.snapshotKey),
+           let state = try? JSONDecoder().decode(PlaybackSnapshot.self, from: data),
+           state.gateway == gateway, let song = state.queue.current {
+            queue = state.queue
+            duration = song.seconds
+            position = state.resumeTime
+            restoring = true
+        } else if !prefs.bool(forKey: "playbackMigrated"), let last = history.first {
+            queue.load(history, startingAt: last)
+            duration = last.seconds
+            restoring = true
+        }
+        prefs.set(true, forKey: "playbackMigrated")
+        if restoring { checkpoint(force: true) }
+    }
+
+    func checkpoint(force: Bool = false) {
+        guard current != nil, !loading, restoring || audio.currentItem?.status == .readyToPlay else { return }
+        let second = Int(position)
+        guard force || abs(second - savedSecond) >= 5 else { return }
+        savedSecond = second
+        let snapshot = PlaybackSnapshot(queue: queue, gateway: gateway, position: ended ? 0 : position)
+        if let data = try? JSONEncoder().encode(snapshot) {
+            UserDefaults.standard.set(data, forKey: Self.snapshotKey)
+        }
+    }
 
 
     @ObservationIgnored private let audio = AVPlayer()
@@ -83,6 +124,7 @@ final class Player {
         })
         media.automaticallyPublishesNowPlayingInfo = false
         configureRemote()
+        restore()
     }
 
     private static func read(_ key: String) -> [Song] {
@@ -96,6 +138,7 @@ final class Player {
         UserDefaults.standard.set(address, forKey: "gateway")
         stopItem()
         queue = PlayQueue()
+        clearResume()
         media.nowPlayingInfoCenter.nowPlayingInfo = nil
     }
 
@@ -125,6 +168,7 @@ final class Player {
         case .repeatAll: queue.mode = .repeatOne
         case .repeatOne: queue.mode = .sequential
         }
+        checkpoint(force: true)
     }
 
     func step(_ delta: Int, automatic: Bool = false) {
@@ -133,6 +177,7 @@ final class Player {
     }
 
     private func stopItem() {
+        restoring = false
         generation += 1
         pending?.cancel()
         coverTask?.cancel()
@@ -147,18 +192,19 @@ final class Player {
         resumeAfterInterruption = false
     }
 
-    private func start() {
+    private func start(at offset: Double = 0) {
         guard let song = current else { return }
         stopItem()
         errorMessage = nil
         loading = true
         duration = song.seconds
+        position = offset
         publish()
         let version = generation
         loadArtwork(song, version: version)
         pending = Task { [self] in
             do {
-                let url = try await catalog.stream(song.id)
+                let url = try await catalog.stream(song.id, quality: .selected)
                 guard version == generation, !Task.isCancelled else { return }
                 let item = AVPlayerItem(url: url)
                 observation = item.observe(\.status, options: [.new]) { [weak self] _, _ in
@@ -171,11 +217,17 @@ final class Player {
                             self.history = Array(self.history.prefix(60))
                             UserDefaults.standard.set(try? JSONEncoder().encode(self.history), forKey: "history")
                             self.tick()
+                            self.checkpoint(force: true)
                             self.publish()
                         }
                     }
                 }
                 audio.replaceCurrentItem(with: item)
+                if offset > 0 {
+                    await audio.seek(to: CMTime(seconds: offset, preferredTimescale: 600),
+                                     toleranceBefore: .zero, toleranceAfter: .zero)
+                    guard version == generation, !Task.isCancelled else { return }
+                }
                 loading = false
                 resume()
             } catch {
@@ -196,12 +248,13 @@ final class Player {
         if loading { stopItem() }
         audio.pause()
         playing = false
+        checkpoint(force: true)
         publish()
     }
 
     private func resume() {
         guard !loading, current != nil else { return }
-        guard audio.currentItem != nil else { start(); return }
+        guard audio.currentItem != nil else { start(at: restoring ? position : 0); return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
@@ -217,9 +270,11 @@ final class Player {
     }
 
     func seek(_ value: Double) {
-        guard audio.currentItem != nil, value.isFinite else { return }
+        guard value.isFinite, audio.currentItem != nil || restoring else { return }
         ended = false
         position = min(max(value, 0), duration)
+        checkpoint(force: true)
+        guard !restoring else { return }
         audio.seek(to: CMTime(seconds: position, preferredTimescale: 600))
         publish()
     }
@@ -230,6 +285,7 @@ final class Player {
         if total.isFinite && total > 0 { duration = total }
         let time = item.currentTime().seconds
         if time.isFinite { position = max(0, time) }
+        if playing { checkpoint() }
     }
 
     private func loadArtwork(_ song: Song, version: Int) {

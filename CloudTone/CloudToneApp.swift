@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct CloudToneApp: App {
+    @Environment(\.scenePhase) private var phase
     @State private var player = Player()
     @Namespace private var transition
     @State private var expanded = false
@@ -15,11 +16,11 @@ struct CloudToneApp: App {
                 Tab("我的", systemImage: "person.crop.circle.fill") {
                     NavigationStack { Library() }
                 }
-                Tab(role: .search) {
+                Tab("搜索", systemImage: "magnifyingglass") {
                     NavigationStack { Search() }
                 }
             }
-            .tabBarMinimizeBehavior(.onScrollDown)
+            .tabBarMinimizeBehavior(.never)
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
                     MiniPlayer(song: song) { expanded = true }
@@ -32,6 +33,7 @@ struct CloudToneApp: App {
             }
             .playbackErrors(active: !expanded)
             .task { if player.gateway.isEmpty { await player.account.refresh() } }
+            .onChange(of: phase) { if phase != .active { player.checkpoint(force: true) } }
             .environment(player)
         }
     }

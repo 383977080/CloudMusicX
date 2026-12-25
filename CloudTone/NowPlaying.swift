@@ -60,18 +60,21 @@ struct NowPlaying: View {
     @State private var page = Page.cover
     @State private var scrub: Double?
     @Namespace private var artwork
+    @GestureState private var slide: CGFloat = 0
 
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
                 let wide = geo.size.width > geo.size.height
-                let size = max(104, min(geo.size.width - 64, geo.size.height - 398, 520))
-                let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: 20))
+                let inset = min(42, max(24, geo.size.width * 0.082))
+                let size = max(100, min(geo.size.width - 2 * inset, geo.size.height - 383, 510))
+                let gap = min(46, max(18, (geo.size.height - size - 354) * 0.5))
+                let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: page == .cover ? gap : 8))
                 ScrollView {
                     VStack(spacing: 0) {
                         Button { dismiss() } label: {
-                            Capsule().fill(.white.opacity(0.49)).frame(width: 44, height: 5)
-                                .frame(maxWidth: .infinity).frame(height: wide ? 22 : 36).contentShape(Rectangle())
+                            Capsule().fill(.white.opacity(0.49)).frame(width: 38, height: 5)
+                                .frame(maxWidth: .infinity).frame(height: wide ? 22 : 32).contentShape(Rectangle())
                         }.accessibilityLabel("收起播放器")
                         Spacer(minLength: 0)
                         layout {
@@ -85,7 +88,7 @@ struct NowPlaying: View {
                             controls(song).frame(maxWidth: 540)
                         }
                         Spacer(minLength: 6)
-                    }.padding(.horizontal, wide ? 24 : 32)
+                    }.padding(.horizontal, wide ? 24 : inset)
                         .frame(minHeight: geo.size.height)
                 }.scrollBounceBehavior(.basedOnSize)
             }
@@ -99,6 +102,20 @@ struct NowPlaying: View {
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 }.ignoresSafeArea().animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
             }
+            .offset(y: reduced ? 0 : slide)
+            .scaleEffect(reduced ? 1 : 1 - min(0.065,slide / 3500), anchor: .top)
+            .simultaneousGesture(DragGesture(minimumDistance: 16)
+                .updating($slide) { value, offset, _ in
+                    guard page == .cover || value.startLocation.y < 50 else { return }
+                    if value.translation.height > abs(value.translation.width) * 1.4 {
+                        offset = value.translation.height * 0.75
+                    }
+                }.onEnded { value in
+                    if (page == .cover || value.startLocation.y < 50),
+                       value.translation.height > abs(value.translation.width) * 1.4,
+                       value.predictedEndTranslation.height > 175 { dismiss() }
+                })
+            .animation(reduced ? nil : .spring(duration: 0.35), value: slide == 0)
             .preferredColorScheme(.dark)
             .tint(.white)
             .onChange(of: song.id) { scrub = nil }
@@ -114,16 +131,18 @@ struct NowPlaying: View {
     @ViewBuilder private func stage(_ song: Song) -> some View {
         switch page {
         case .cover:
-            Artwork(url: song.art, radius: 13, pixels: 1000)
+            Artwork(url: song.art, radius: 12, pixels: 1000)
                 .aspectRatio(1, contentMode: .fit)
-                .shadow(color: .black.opacity(player.playing ? 0.38 : 0.16), radius: player.playing ? 22 : 9, y: 14)
-                .scaleEffect(player.playing || reduced ? 1 : 0.78)
-                .animation(reduced ? nil : .spring(response: 0.52, dampingFraction: 0.79), value: player.playing)
+                .id(song.id).transition(.opacity)
+                .animation(reduced ? nil : .easeInOut(duration: 0.24), value: song.id)
+                .shadow(color: .black.opacity(player.playing ? 0.34 : 0.14), radius: player.playing ? 19 : 8, y: player.playing ? 14 : 5)
+                .scaleEffect(player.playing || reduced ? 1 : 0.80)
+                .animation(reduced ? nil : .spring(response: 0.48, dampingFraction: 0.82), value: player.playing)
                 .matchedGeometryEffect(id: "art", in: artwork)
                 .gesture(DragGesture(minimumDistance: 28).onEnded { drag in
                     let x = drag.translation.width, y = drag.translation.height
                     if abs(x) > abs(y), abs(x) > 70 { player.step(x < 0 ? 1 : -1) }
-                    else if y > 90 { dismiss() }
+
                 })
         case .lyrics: LyricsView(song: song).id(song.id)
         case .queue:
@@ -155,21 +174,21 @@ struct NowPlaying: View {
     }
 
     private func header(_ song: Song, compact: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 2) {
             if compact {
                 Button { change(.cover) } label: {
                     Artwork(url: song.art, radius: 7, pixels: 400)
                         .matchedGeometryEffect(id: "art", in: artwork).frame(width: 48, height: 48)
                 }.accessibilityLabel("返回封面")
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(song.name).font(compact ? .headline : .title2.bold())
-                Text(song.artist).font(compact ? .subheadline : .title3).foregroundStyle(.white.opacity(0.68))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.name).font(compact ? .headline : .system(size: 22, weight: .bold))
+                Text(song.artist).font(compact ? .subheadline : .system(size: 20)).foregroundStyle(.white.opacity(0.68))
             }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             Button { player.like(song) } label: {
                 Image(systemName: player.liked(song) ? "star.fill" : "star")
                     .symbolEffect(.bounce, value: player.liked(song))
-                    .frame(width: 36, height: 36).background(.white.opacity(0.16), in: Circle())
+                    .font(.system(size: 17, weight: .semibold)).frame(width: 34, height: 34).background(.white.opacity(0.16), in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel(player.liked(song) ? "取消喜欢" : "喜欢")
             Menu {
                 Button(player.liked(song) ? "取消喜欢" : "喜欢", systemImage: "star") { player.like(song) }
@@ -178,8 +197,8 @@ struct NowPlaying: View {
                 Button("搜索歌手", systemImage: "magnifyingglass") { artist = song.artist }
                 ShareLink(item: URL(string:"https://music.163.com/song?id=\(song.id)")!) { Label("分享歌曲", systemImage:"square.and.arrow.up") }
             } label: {
-                Image(systemName: "ellipsis").fontWeight(.bold).frame(width: 36,height: 36)
-                    .background(.white.opacity(0.16), in: Circle())
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).frame(width: 34,height: 34)
+                    .background(.white.opacity(0.16), in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("更多")
         }
         .sheet(isPresented: Binding(get: { artist != nil }, set: { if !$0 { artist = nil } })) {
@@ -189,26 +208,22 @@ struct NowPlaying: View {
     @State private var artist: String?
 
     private func controls(_ song: Song) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 13) {
             if page == .cover { header(song, compact: false) }
             timeline
             HStack {
-                Spacer()
-                Button { player.step(-1) } label: { Image(systemName:"backward.fill").frame(width: 56, height: 60) }
+                Button { player.step(-1) } label: { Image(systemName:"backward.fill").frame(maxWidth: .infinity, minHeight: 64) }
                     .accessibilityLabel("上一首")
-                Spacer()
                 Button { player.toggle() } label: {
                     Group {
                         if player.loading { ProgressView().controlSize(.large) }
-                        else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 46))
+                        else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 49, weight: .medium))
                                 .contentTransition(.symbolEffect(.replace)) }
-                    }.frame(width: 66, height: 64)
+                    }.frame(maxWidth: .infinity, minHeight: 64)
                 }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
-                Spacer()
-                Button { player.step(1) } label: { Image(systemName:"forward.fill").frame(width: 56, height: 60) }
+                Button { player.step(1) } label: { Image(systemName:"forward.fill").frame(maxWidth: .infinity, minHeight: 64) }
                     .accessibilityLabel("下一首")
-                Spacer()
-            }.font(.title).padding(.vertical, 5)
+            }.font(.system(size: 32, weight: .medium)).buttonStyle(TransportPress()).padding(.vertical, 5)
             HStack(spacing: 12) {
                 Image(systemName:"speaker.fill")
                 Volume().frame(height: 32)
@@ -222,7 +237,7 @@ struct NowPlaying: View {
                 Spacer()
                 pageButton(.queue, "list.bullet", "播放队列")
                 Spacer()
-            }.font(.title3)
+            }.font(.system(size: 21, weight: .medium))
         }
     }
 
@@ -266,7 +281,18 @@ struct NowPlaying: View {
     }
 }
 
+private struct TransportPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle())
+            .background { Circle().fill(.white.opacity(configuration.isPressed ? 0.15 : 0)) }
+            .scaleEffect(configuration.isPressed && !reduced ? 0.84 : 1)
+            .animation(reduced ? nil : .spring(duration: 0.26, bounce: 0.12), value: configuration.isPressed)
+    }
+}
+
 private struct LyricsView: View {
+    @AppStorage("lyricsSize") private var lyricsSize = 26.0
     @Environment(Player.self) private var player
     let song: Song
     @State private var verses: [Verse]?
@@ -285,7 +311,7 @@ private struct LyricsView: View {
                             LazyVStack(alignment: .leading, spacing: 20) {
                                 ForEach(verses.indices, id: \.self) { i in
                                     Button { player.seek(verses[i].time) } label: {
-                                        Text(verses[i].text).font(.title2.bold()).multilineTextAlignment(.leading)
+                                        Text(verses[i].text).font(.system(size: lyricsSize, weight: .bold)).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                                             .foregroundStyle(.white.opacity(i == active ? 1 : 0.46))
                                     }.id(i)
                                 }

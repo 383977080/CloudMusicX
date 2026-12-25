@@ -3,6 +3,22 @@ import Foundation
 import FoundationNetworking
 #endif
 
+enum AudioQuality: Int, CaseIterable, Identifiable {
+    case standard = 128000, better = 192000, high = 320000, lossless = 999000
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .standard: "标准 · 128 kbps"
+        case .better: "较高 · 192 kbps"
+        case .high: "极高 · 320 kbps"
+        case .lossless: "无损 · 优先"
+        }
+    }
+    static var selected: AudioQuality {
+        AudioQuality(rawValue: UserDefaults.standard.integer(forKey: "audioQuality")) ?? .high
+    }
+}
+
 struct Song: Identifiable, Codable, Hashable, Sendable {
     let id: Int
     let name: String
@@ -127,9 +143,10 @@ struct Catalog: Sendable {
         try await get("song/detail", ["ids":"[\(id)]"]).songs?.first?.song.art
     }
 
-    func stream(_ id: Int) async throws -> URL {
+    func stream(_ id: Int, quality: AudioQuality = .high) async throws -> URL {
+        let bitrate = String(quality.rawValue)
         let response = try await get(direct ? "song/enhance/player/url" : "song/url",
-                                     direct ? ["ids": "[\(id)]", "br": "320000"] : ["id": String(id), "br": "320000"])
+                                     direct ? ["ids": "[\(id)]", "br": bitrate] : ["id": String(id), "br": bitrate])
         return try response.playableURL(for: id)
     }
 

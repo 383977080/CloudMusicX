@@ -93,65 +93,6 @@ struct Library: View {
     }
 }
 
-struct ScanLogin: View {
-    @Environment(Player.self) private var player
-    @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var message = "正在获取二维码…"
-    @State private var retry = 0
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    Text("扫码登录").font(.largeTitle.bold())
-                    if !player.gateway.isEmpty {
-                        Text("扫码仅使用网易云官方服务。切换到直连将停止当前播放。")
-                        Button("切换为网易云直连") { player.configure("") }.buttonStyle(.borderedProminent)
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 22).fill(.white).shadow(color: .black.opacity(0.1), radius: 12)
-                            if let image {
-                                Image(uiImage: image).interpolation(.none).resizable().scaledToFit().padding(22)
-                                    .accessibilityLabel("网易云登录二维码")
-                            } else if message.hasPrefix("正在") { ProgressView().tint(.gray) }
-                            else { Image(systemName: "qrcode").font(.system(size: 70)).foregroundStyle(.gray) }
-                        }.frame(width: 252, height: 252)
-                        Text(message).font(.headline)
-                        Text("使用网易云音乐 App 扫码并确认。\n在同一部手机上，可先截图，再从网易云扫一扫的相册中选取。确认后请返回云听。")
-                            .foregroundStyle(.secondary)
-                        Button("刷新二维码", systemImage: "arrow.clockwise") { retry += 1 }.buttonStyle(.bordered)
-                        Text("请勿分享二维码。仅在本机钥匙串保存网易云登录会话。").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }.padding(28).multilineTextAlignment(.center)
-            }
-            .toolbar { Button("关闭") { dismiss() } }
-            .task(id: "\(retry)\(player.gateway)") {
-                guard player.gateway.isEmpty else { return }
-                image = nil
-                message = "正在获取二维码…"
-                do {
-                    try await player.account.scan { url, state in
-                        message = state
-                        guard let url else { image = nil; return }
-                        let filter = CIFilter.qrCodeGenerator()
-                        filter.message = Data(url.absoluteString.utf8)
-                        filter.correctionLevel = "M"
-                        if let result = filter.outputImage?.transformed(by: .init(scaleX: 8, y: 8)),
-                           let cg = CIContext().createCGImage(result, from: result.extent) {
-                            image = UIImage(cgImage: cg)
-                        }
-                    }
-                    if player.account.profile != nil { dismiss() }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    image = nil
-                    message = "登录未完成，请刷新重试。\n" + error.localizedDescription
-                }
-            }
-        }
-    }
-}
 struct Search: View {
     @Environment(Player.self) private var player
     @State private var input: String
@@ -198,6 +139,10 @@ struct Search: View {
 struct SettingsView: View {
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("lyricsSize") private var savedSize = 26.0
+    @AppStorage("audioQuality") private var savedQuality = AudioQuality.high.rawValue
+    @State private var fontSize = 26.0
+    @State private var quality = AudioQuality.high.rawValue
     @State private var address = ""
     @State private var checking = false
     @State private var failure: String?
@@ -206,6 +151,23 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("歌词") {
+                    Text("听见每一个音符").font(.system(size: fontSize, weight: .bold))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                    HStack {
+                        Image(systemName: "textformat.size.smaller")
+                        Slider(value: $fontSize, in: 16...38, step: 1).accessibilityLabel("歌词字号")
+                        Text("\(Int(fontSize))").monospacedDigit().frame(width: 32)
+                    }
+                }
+                Section {
+                    Picker("音频质量", selection: $quality) {
+                        ForEach(AudioQuality.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                } header: { Text("播放") } footer: {
+                    Text("下次载入歌曲时生效。实际音质受曲源、会员权限和音乐服务支持范围限制。")
+                }
+
                 Section {
                     TextField("默认直连网易云音乐", text: $address)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -228,12 +190,13 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-            .onAppear { address = player.gateway }
+            .onAppear { address = player.gateway; fontSize = savedSize; quality = savedQuality }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(checking) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
                         if trimmed.isEmpty || trimmed == player.gateway {
+                            savedSize = fontSize; savedQuality = quality
                             player.configure(trimmed)
                             dismiss()
                             return
@@ -244,6 +207,7 @@ struct SettingsView: View {
                             defer { checking = false }
                             do {
                                 _ = try await Catalog(gateway: trimmed).explore(category: "全部")
+                                savedSize = fontSize; savedQuality = quality
                                 player.configure(trimmed)
                                 dismiss()
                             } catch { failure = error.localizedDescription }

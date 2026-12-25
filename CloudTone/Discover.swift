@@ -153,7 +153,7 @@ struct Discover: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(account.profile == nil ? "登录网易云音乐，获取今日推荐。" : "暂时无法获取今日推荐。")
                         .foregroundStyle(.secondary)
-                    if account.profile == nil { Button("扫码登录") { login = true }.buttonStyle(.borderedProminent) }
+                    if account.profile == nil { Button("登录网易云音乐") { login = true }.buttonStyle(.borderedProminent) }
                     else { Button("重试") { reload += 1 }.buttonStyle(.bordered) }
                 }.padding(.horizontal, 20)
             }

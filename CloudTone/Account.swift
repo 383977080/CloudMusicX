@@ -71,11 +71,13 @@ private struct Identity: Decodable {
     let profile: Profile?
 }
 
-private struct NetEase {
+fileprivate struct NetEase {
     let session: URLSession
     init(restore: Bool = false) {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
         config.urlCredentialStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         if restore { SessionStore.load().forEach { config.httpCookieStorage?.setCookie($0) } }
@@ -88,7 +90,9 @@ private struct NetEase {
     func call<T: Decodable>(_ path: String, _ fields: [String:String] = [:], as: T.Type = T.self) async throws -> T {
         let catalog = Catalog(gateway: "", session: session)
         var req = try catalog.request(path, ["timestamp": String(Int(Date().timeIntervalSince1970 * 1000))])
+        req.setValue("web", forHTTPHeaderField: "x-os")
         if !fields.isEmpty {
+            req.setValue("https://music.163.com", forHTTPHeaderField: "Origin")
             req.httpMethod = "POST"
             var body = URLComponents()
             var parameters = fields
@@ -107,13 +111,23 @@ private struct NetEase {
     }
 
     func identity() async throws -> Profile {
-        var expired = false
+        var expired = 0
+        var last: Error = CatalogError.invalidResponse
         for path in ["w/nuser/account/get","nuser/account/get"] {
-            let r = try await call(path, as: Identity.self)
-            if let profile = r.profile, profile.userId > 0, r.account?.id == profile.userId { return profile }
-            if r.code == 301 || (r.code == 200 && r.account == nil) { expired = true }
+            do {
+                let r = try await call(path, as: Identity.self)
+                if r.code == 200, let id = r.account?.id, id > 0 {
+                    if let profile = r.profile, id == profile.userId { return profile }
+                    let detail: Identity = try await call("user/detail/\(id)")
+                    if let profile = detail.profile, profile.userId == id { return profile }
+                    last = CatalogError.invalidResponse
+                } else if r.code == 301 || (r.code == 200 && r.account == nil) {
+                    expired += 1
+                } else { last = CatalogError.service(r.code) }
+            } catch { try Task.checkCancellation(); last = error }
         }
-        throw CatalogError.service(expired ? 301 : 500)
+        if expired == 2 { throw CatalogError.service(301) }
+        throw last
     }
 
     func lists(_ uid: Int) async throws -> [Playlist] {
@@ -244,37 +258,122 @@ final class Account {
         } catch { if version == revision { likeError = "网易云未确认这次修改，请稍后再试。" } }
     }
 
-    func scan(update: (URL?, String) -> Void) async throws {
-        struct QR: Decodable { let code: Int; let unikey: String? }
-        let candidate = NetEase()
-        var accepted = false
-        defer { if !accepted { candidate.session.invalidateAndCancel() } }
-        let response: QR = try await candidate.call("login/qrcode/unikey", ["type":"3"])
-        guard let key = response.unikey, !key.isEmpty else { throw CatalogError.service(response.code) }
-        let url = URL(string:"https://music.163.com/login")!.appending(queryItems:[URLQueryItem(name:"codekey",value:key)])
-        update(url, "等待扫码")
-        let deadline = Date().addingTimeInterval(180)
-        while Date() < deadline {
-            try await Task.sleep(for: .seconds(2))
-            let state: QR = try await candidate.call("login/qrcode/client/login", ["type":"3","key":key])
-            switch state.code {
-            case 800: update(nil, "二维码已过期，请刷新"); return
-            case 801: continue
-            case 802: update(url, "扫码成功，请在网易云音乐中确认")
-            case 803, 200:
-                guard candidate.hasSession else { throw CatalogError.service(301) }
-                let user = try await candidate.identity()
-                try Task.checkCancellation()
-                logout()
-                api = candidate
-                accepted = true
-                profile = user
-                _ = SessionStore.save(session)
-                Task { await self.refresh() }
-                return
-            default: throw CatalogError.service(state.code)
-            }
+    fileprivate func accept(_ candidate: NetEase) async throws {
+        guard candidate.hasSession else { throw SignInError.notReady }
+        let version = revision
+        let user = try await candidate.identity()
+        try Task.checkCancellation()
+        guard version == revision else { throw CancellationError() }
+        logout()
+        api = candidate
+        profile = user
+        if !SessionStore.save(session) { notice = "本机钥匙串不可用，本次登录仅在应用运行期间有效。" }
+        busy = true
+        let active = revision
+        Task {
+            await sync()
+            if revision == active { busy = false }
         }
-        update(nil, "二维码已过期，请刷新")
+    }
+}
+
+enum SignInError: LocalizedError {
+    case notReady, expired, webRequired, rejected(Int)
+    var errorDescription: String? {
+        switch self {
+        case .notReady: "还未收到网易云的登录确认，请在官方页面完成登录后重试。"
+        case .expired: "二维码已过期，请刷新。"
+        case .webRequired: "网易云要求额外验证（8821），请改用官方网页登录并完成验证。"
+        case .rejected(let code): "网易云未确认登录（\(code)），请使用官方网页登录。"
+        }
+    }
+}
+
+// A single sheet owns one candidate. A failed verification never replaces an existing account.
+@MainActor
+final class LoginAttempt {
+    private let candidate = NetEase()
+    private var key: String?
+    private var deadline = Date.distantPast
+    private var accepted = false
+    private struct Reply: Decodable {
+        struct Payload: Decodable { let unikey, redirectUrl: String? }
+        let code: Int
+        let unikey, redirectUrl: String?
+        let data: Payload?
+    }
+    enum Step { case waiting, scanned, verify(URL), complete }
+    static let official = URL(string:"https://music.163.com/login")!
+
+    static func trusted(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return host == "music.163.com" || host.hasSuffix(".music.163.com") ||
+            host == "qa-yyy.igame.163.com" || host == "reg.163.com" || host == "dl.reg.163.com" ||
+            host == "passport.163.com" || host == "dun.163.com" || host.hasSuffix(".dun.163.com")
+    }
+
+    func cancel() {
+        if !accepted { candidate.session.invalidateAndCancel() }
+    }
+
+    func begin() async throws -> URL {
+        let reply: Reply = try await candidate.call("login/qrcode/unikey", ["type":"3"])
+        if reply.code == 8821 { throw SignInError.webRequired }
+        guard reply.code == 200, let value = reply.unikey ?? reply.data?.unikey, !value.isEmpty else {
+            throw SignInError.rejected(reply.code)
+        }
+        key = value
+        deadline = Date().addingTimeInterval(180)
+        return Self.official.appending(queryItems:[URLQueryItem(name:"codekey", value:value)])
+    }
+
+    func poll(_ account: Account) async throws -> Step {
+        guard let key, Date() < deadline else { throw SignInError.expired }
+        if candidate.hasSession {
+            try await finish(account)
+            return .complete
+        }
+        let state: Reply = try await candidate.call("login/qrcode/client/login", ["type":"3","key":key])
+        switch state.code {
+        case 800: throw SignInError.expired
+        case 801: return .waiting
+        case 802: return .scanned
+        case 803, 200:
+            try await finish(account)
+            return .complete
+        case 8821:
+            if let raw = state.redirectUrl ?? state.data?.redirectUrl,
+               let link = URL(string: raw), Self.trusted(link) { return .verify(link) }
+            throw SignInError.webRequired
+        default: throw SignInError.rejected(state.code)
+        }
+    }
+
+    var browserSeed: [HTTPCookie] {
+        candidate.session.configuration.httpCookieStorage?.cookies(for: Self.official) ?? []
+    }
+
+    // Only the isolated browser created for this login can supply session cookies.
+    func useBrowserSession(_ cookies: [HTTPCookie], account: Account, verification: Bool) async throws -> Step {
+        let jar = candidate.session.configuration.httpCookieStorage
+        for cookie in cookies {
+            let domain = cookie.domain.lowercased()
+            guard ["music.163.com",".music.163.com",".163.com"].contains(domain),
+                  cookie.path == "/", cookie.expiresDate.map({$0 > Date()}) ?? true else { continue }
+            jar?.setCookie(cookie)
+        }
+        if candidate.hasSession {
+            try await finish(account)
+            return .complete
+        }
+        if verification { return try await poll(account) }
+        throw SignInError.notReady
+    }
+
+    private func finish(_ account: Account) async throws {
+        try Task.checkCancellation()
+        try await account.accept(candidate)
+        accepted = true
     }
 }
