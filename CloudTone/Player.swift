@@ -279,6 +279,14 @@ final class Player {
         publish()
     }
 
+    // Only the on-screen lyrics sample the finer media clock. Keep the main
+    // transport and persisted checkpoints on their low-frequency observer.
+    var lyricTime: Double {
+        guard playing, let seconds = audio.currentItem?.currentTime().seconds,
+              seconds.isFinite else { return position }
+        return max(0, seconds)
+    }
+
     private func tick() {
         guard let item = audio.currentItem else { return }
         let total = item.duration.seconds

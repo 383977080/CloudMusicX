@@ -1,6 +1,4 @@
 import SwiftUI
-import AVKit
-import MediaPlayer
 
 struct MiniPlayer: View {
     @Environment(Player.self) private var player
@@ -32,32 +30,33 @@ struct MiniPlayer: View {
     }
 }
 
-private struct AirPlay: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.tintColor = .white
-        picker.activeTintColor = .systemPink
-        return picker
-    }
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
-}
-
-private struct Volume: UIViewRepresentable {
-    func makeUIView(context: Context) -> MPVolumeView {
-        let view = MPVolumeView(frame: .zero)
-        view.showsRouteButton = false
-        view.tintColor = .white
-        return view
-    }
-    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
-}
-
 struct NowPlaying: View {
     private enum Page { case cover, lyrics, queue }
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var page = Page.cover
+    @State private var controlsHidden = false
+    @State private var activity = 0
+    @State private var choosingRoute = false
+    @GestureState private var dragging = false
+
+    private var immersive: Bool { page == .lyrics && controlsHidden && !voiceOver }
+    private var idleKey: Int? {
+        guard page == .lyrics, !immersive, !voiceOver, !dragging,
+              scrub == nil, !choosingRoute, artist == nil else { return nil }
+        return activity
+    }
+
+    private func reveal() {
+        guard page == .lyrics else { return }
+        activity &+= 1
+        if controlsHidden {
+            withAnimation(reduced ? nil : .spring(duration: 0.35, bounce: 0.04)) { controlsHidden = false }
+        }
+    }
+
     @State private var scrub: Double?
     @Namespace private var artwork
     @GestureState private var slide: CGFloat = 0
@@ -68,7 +67,7 @@ struct NowPlaying: View {
                 let wide = geo.size.width > geo.size.height
                 let inset = min(42, max(24, geo.size.width * 0.082))
                 let size = max(100, min(geo.size.width - 2 * inset, geo.size.height - 383, 510))
-                let gap = min(46, max(18, (geo.size.height - size - 354) * 0.5))
+                let gap = min(72, max(20, (geo.size.height - size - 360) * 0.70))
                 let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: page == .cover ? gap : 8))
                 ScrollView {
                     VStack(spacing: 0) {
@@ -83,11 +82,14 @@ struct NowPlaying: View {
                                 stage(song)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: wide ? max(180, geo.size.height - (page == .cover ? 52 : 116)) :
-                                            (page == .cover ? size : max(120, geo.size.height - 417)))
+                                            (page == .cover ? size : max(120, geo.size.height - (immersive ? 110 : 377))))
                             }
-                            controls(song).frame(maxWidth: 540)
+                            if !immersive {
+                                controls(song).frame(maxWidth: 540)
+                                    .transition(reduced ? .opacity : .move(edge: wide ? .trailing : .bottom).combined(with: .opacity))
+                            }
                         }
-                        Spacer(minLength: 6)
+                        Color.clear.frame(height: wide ? 6 : 12).accessibilityHidden(true)
                     }.padding(.horizontal, wide ? 24 : inset)
                         .frame(minHeight: geo.size.height)
                 }.scrollBounceBehavior(.basedOnSize)
@@ -101,6 +103,17 @@ struct NowPlaying: View {
                     LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 }.ignoresSafeArea().animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { reveal() })
+            .simultaneousGesture(DragGesture(minimumDistance: 3).updating($dragging) { _, value, _ in
+                value = true
+            })
+            .task(id: idleKey) {
+                guard let token = idleKey else { return }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard !Task.isCancelled, token == idleKey else { return }
+                withAnimation(reduced ? nil : .easeInOut(duration: 0.4)) { controlsHidden = true }
             }
             .offset(y: reduced ? 0 : slide)
             .scaleEffect(reduced ? 1 : 1 - min(0.065,slide / 3500), anchor: .top)
@@ -118,12 +131,14 @@ struct NowPlaying: View {
             .animation(reduced ? nil : .spring(duration: 0.35), value: slide == 0)
             .preferredColorScheme(.dark)
             .tint(.white)
-            .onChange(of: song.id) { scrub = nil }
+            .onChange(of: song.id) { scrub = nil; activity &+= 1 }
         }
     }
 
     private func change(_ target: Page) {
         withAnimation(reduced ? nil : .spring(duration: 0.46, bounce: 0.08)) {
+            controlsHidden = false
+            activity &+= 1
             page = target == page ? .cover : target
         }
     }
@@ -144,7 +159,7 @@ struct NowPlaying: View {
                     if abs(x) > abs(y), abs(x) > 70 { player.step(x < 0 ? 1 : -1) }
 
                 })
-        case .lyrics: LyricsView(song: song).id(song.id)
+        case .lyrics: LyricsView(song: song, preview: scrub, immersive: immersive).id(song.id)
         case .queue:
             VStack {
                 HStack {
@@ -174,7 +189,7 @@ struct NowPlaying: View {
     }
 
     private func header(_ song: Song, compact: Bool) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: compact ? 10 : 2) {
             if compact {
                 Button { change(.cover) } label: {
                     Artwork(url: song.art, radius: 7, pixels: 400)
@@ -224,19 +239,11 @@ struct NowPlaying: View {
                 Button { player.step(1) } label: { Image(systemName:"forward.fill").frame(maxWidth: .infinity, minHeight: 64) }
                     .accessibilityLabel("下一首")
             }.font(.system(size: 32, weight: .medium)).buttonStyle(TransportPress()).padding(.vertical, 5)
-            HStack(spacing: 12) {
-                Image(systemName:"speaker.fill")
-                Volume().frame(height: 32)
-                Image(systemName:"speaker.wave.3.fill")
-            }.font(.footnote).foregroundStyle(.white.opacity(0.72))
-            HStack {
-                Spacer()
-                pageButton(.lyrics, "quote.bubble", "歌词")
-                Spacer()
-                AirPlay().frame(width: 44, height: 44)
-                Spacer()
-                pageButton(.queue, "list.bullet", "播放队列")
-                Spacer()
+            VolumeRow()
+            HStack(spacing: 0) {
+                pageButton(.lyrics, "quote.bubble", "歌词").frame(maxWidth: .infinity)
+                OutputButton(presenting: $choosingRoute).frame(maxWidth: .infinity)
+                pageButton(.queue, "list.bullet", "播放队列").frame(maxWidth: .infinity)
             }.font(.system(size: 21, weight: .medium))
         }
     }
@@ -288,45 +295,5 @@ private struct TransportPress: ButtonStyle {
             .background { Circle().fill(.white.opacity(configuration.isPressed ? 0.15 : 0)) }
             .scaleEffect(configuration.isPressed && !reduced ? 0.84 : 1)
             .animation(reduced ? nil : .spring(duration: 0.26, bounce: 0.12), value: configuration.isPressed)
-    }
-}
-
-private struct LyricsView: View {
-    @AppStorage("lyricsSize") private var lyricsSize = 26.0
-    @Environment(Player.self) private var player
-    let song: Song
-    @State private var verses: [Verse]?
-    @State private var failure: String?
-    @State private var retry = 0
-
-    var body: some View {
-        Group {
-            if let failure { RetryPanel(message: failure) { retry += 1 } }
-            else if let verses {
-                if verses.isEmpty { Text("暂无同步歌词").foregroundStyle(.secondary) }
-                else {
-                    let active = verses.lastIndex { $0.time <= player.position }
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 20) {
-                                ForEach(verses.indices, id: \.self) { i in
-                                    Button { player.seek(verses[i].time) } label: {
-                                        Text(verses[i].text).font(.system(size: lyricsSize, weight: .bold)).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
-                                            .foregroundStyle(.white.opacity(i == active ? 1 : 0.46))
-                                    }.id(i)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 48)
-                        }.onChange(of: active, initial: true) {
-                            if let active { withAnimation { proxy.scrollTo(active, anchor: .center) } }
-                        }
-                    }
-                }
-            } else { ProgressView() }
-        }
-        .task(id: retry) {
-            failure = nil
-            do { verses = try await player.catalog.lyrics(song.id) }
-            catch { if !Task.isCancelled { failure = error.localizedDescription } }
-        }
     }
 }

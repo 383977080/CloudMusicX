@@ -189,6 +189,14 @@ struct Catalog: Sendable {
     }
 
     func lyrics(_ id: Int) async throws -> [Verse] {
+        let fields = ["id": String(id), "lv": "-1", "yv": "-1", "kv": "-1", "tv": "-1", "rv": "-1"]
+        if let data = try? await get(direct ? "song/lyric/v1" : "lyric/new", fields) {
+            let synced = Verse.parseYRC(data.yrc?.lyric ?? "")
+            if !synced.isEmpty { return synced }
+            let basic = Verse.parse(data.lrc?.lyric ?? "")
+            if !basic.isEmpty { return basic }
+        }
+        try Task.checkCancellation()
         let response = try await get(direct ? "song/lyric" : "lyric", ["id": String(id), "lv": "-1"])
         return Verse.parse(response.lrc?.lyric ?? "")
     }
@@ -210,7 +218,7 @@ struct Catalog: Sendable {
             let songs: [Track]?
         }
         let data: [Stream]?
-        let lrc: Lyrics?
+        let lrc, yrc: Lyrics?
         struct Collection: Decodable {
             struct Entry: Decodable {
                 let id: Int
@@ -271,6 +279,76 @@ struct Catalog: Sendable {
 struct Verse: Equatable, Sendable {
     let time: Double
     let text: String
+
+    struct Cue: Equatable, Sendable {
+        let start: Double
+        let end: Double
+    }
+
+    // One cue per extended grapheme, including spaces. Multi-character words
+    // share the duration of their own syllable, never the gap before the next.
+    var cues: [Cue] = []
+
+    static func parseYRC(_ input: String) -> [Verse] {
+        guard let pattern = try? NSRegularExpression(pattern: #"\((\d+),(\d+)(?:,-?\d+)?\)"#) else { return [] }
+        var lines = [Verse]()
+        for row in input.split(whereSeparator: \.isNewline) {
+            guard row.first == "[", let closing = row.firstIndex(of: "]") else { continue }
+            let header = row[..<closing].dropFirst().split(separator: ",")
+            guard header.count == 2, let start = Int(header[0]), start >= 0,
+                  let duration = Int(header[1]), duration > 0 else { continue }
+            let body = String(row[row.index(after: closing)...]) as NSString
+            let tags = pattern.matches(in: body as String, range: NSRange(location: 0, length: body.length))
+            var text = ""
+            var cues = [Cue]()
+            for (index, tag) in tags.enumerated() {
+                let lower = NSMaxRange(tag.range)
+                let upper = index + 1 < tags.count ? tags[index + 1].range.location : body.length
+                let word = body.substring(with: NSRange(location: lower, length: upper - lower))
+                guard !word.isEmpty, let from = Int(body.substring(with: tag.range(at: 1))),
+                      let span = Int(body.substring(with: tag.range(at: 2))) else { continue }
+                let count = word.count
+                let step = Double(span) / 1000 / Double(count)
+                let onset = Double(from) / 1000
+                for n in 0..<count {
+                    cues.append(Cue(start: onset + Double(n) * step, end: onset + Double(n + 1) * step))
+                }
+                text += word
+            }
+            guard !text.trimmingCharacters(in: .whitespaces).isEmpty, text.count == cues.count,
+                  let first = cues.first, first.start >= Double(start) / 1000 - 0.1,
+                  first.start <= (Double(start) + Double(duration)) / 1000,
+                  zip(cues, cues.dropFirst()).allSatisfy({ $0.start <= $1.start }) else { continue }
+            lines.append(Verse(time: Double(start) / 1000, text: text, cues: cues))
+        }
+        return lines.sorted { $0.time < $1.time }
+    }
+
+    // Fractional character index drives the highlight, including pauses between words.
+    func highlight(at position: Double, until next: Double) -> Double {
+        guard position >= time else { return 0 }
+        guard !cues.isEmpty else {
+            let span = next > time ? next - time : 4
+            return Double(text.count) * min(1, (position - time) / span)
+        }
+        for (index, cue) in cues.enumerated() {
+            if position < cue.start { return Double(index) }
+            if position < cue.end {
+                return Double(index) + (position - cue.start) / (cue.end - cue.start)
+            }
+        }
+        return Double(cues.count)
+    }
+
+    static func current(in lines: [Verse], at position: Double) -> Int? {
+        var low = 0
+        var high = lines.count
+        while low < high {
+            let mid = (low + high) / 2
+            if lines[mid].time <= position { low = mid + 1 } else { high = mid }
+        }
+        return low == 0 ? nil : low - 1
+    }
 
     static func parse(_ input: String) -> [Verse] {
         var lines: [Verse] = []

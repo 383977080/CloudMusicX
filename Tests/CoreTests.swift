@@ -30,6 +30,24 @@ struct CoreTests {
         let lines = Verse.parse("[offset:100]\n[00:04.10][00:05.100]second\r\n[00:02.1]first\n[ar:name]\n[03:00.00]")
         precondition(lines.map(\.text) == ["first", "second", "second"])
         precondition(zip(lines.map(\.time), [2.0, 4.0, 5.0]).allSatisfy { abs($0 - $1) < 0.001 })
+        let yrc = Verse.parseYRC("""
+        {"type":"metadata"}
+        [6100,500](6100,500,0)终
+        [1000,4000](1000,500,0)甲(2000,1000,0)乙丙(3500,500,0)🧑🏽‍🚀
+        [xxx,invalid]
+        [7000,500](0,500,0)invalid
+        """)
+        precondition(yrc.count == 2 && yrc[0].text == "甲乙丙🧑🏽‍🚀" && yrc[0].cues.count == 4)
+        precondition(Verse.current(in: yrc, at: 0.99) == nil)
+        precondition(Verse.current(in: yrc, at: 1) == 0 && Verse.current(in: yrc, at: 6.1) == 1)
+        for (t, value) in [(0.5,0.0), (1.25,0.5), (1.8,1), (2.75,2.5), (3.4,3), (3.75,3.5), (4.5,4), (1.0,0)] {
+            precondition(abs(yrc[0].highlight(at: t, until: 6.1) - value) < 0.0001)
+        }
+        let basic = Verse(time: 1, text: "测试进度")
+        precondition(basic.highlight(at: 2, until: 3) == 2)
+        precondition(basic.highlight(at: 6, until: 0) == 4)
+        precondition(Verse.parseYRC("invalid").isEmpty && Verse.current(in: [], at: 3) == nil)
+        print("PASS: YRC onsets, gaps, Unicode, word subdivision, seek, malformed rows and LRC timing")
         var queue = PlayQueue()
         precondition(!queue.advance(1, automatic: true))
         queue.load([first, first, next], startingAt: first)
