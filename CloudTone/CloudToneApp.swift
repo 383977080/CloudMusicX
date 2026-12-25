@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 
 @main
 struct CloudToneApp: App {
@@ -8,39 +7,26 @@ struct CloudToneApp: App {
     @Namespace private var transition
     @State private var expanded = false
 
-    @State private var section = SectionTab.discover
-    @State private var keyboard = false
-
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $section) {
-                Tab("发现", systemImage: SectionTab.discover.icon, value: .discover) {
-                    NavigationStack { Discover() }.toolbar(.hidden, for: .tabBar)
+            TabView {
+                Tab("发现", systemImage: "music.note.house.fill") {
+                    NavigationStack { Discover() }
                 }
-                Tab("我的", systemImage: SectionTab.library.icon, value: .library) {
-                    NavigationStack { Library() }.toolbar(.hidden, for: .tabBar)
+                Tab("我的", systemImage: "person.crop.circle.fill") {
+                    NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: SectionTab.search.icon, value: .search) {
-                    NavigationStack { Search() }.toolbar(.hidden, for: .tabBar)
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 8) {
-                if !keyboard {
-                    VStack(spacing: 9) {
-                        if let song = player.current {
-                            MiniPlayer(song: song) { expanded = true }
-                                .frame(maxWidth: 480, minHeight: 53)
-                                .glassEffect(.regular, in: Capsule())
-                                .matchedTransitionSource(id: "playing", in: transition)
-                        }
-                        CompactTabs(selection: $section)
-                    }
-                    .padding(.horizontal, 16).padding(.bottom, 3)
-                    .frame(maxWidth: .infinity)
+                Tab("搜索", systemImage: "magnifyingglass") {
+                    NavigationStack { Search() }
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
+            .tabBarMinimizeBehavior(.never)
+            .tabViewBottomAccessory(isEnabled: player.current != nil) {
+                if let song = player.current {
+                    MiniPlayer(song: song) { expanded = true }
+                        .matchedTransitionSource(id: "playing", in: transition)
+                }
+            }
             .tint(.pink)
             .fullScreenCover(isPresented: $expanded) {
                 NowPlaying().playbackErrors().navigationTransition(.zoom(sourceID: "playing", in: transition))
@@ -159,7 +145,50 @@ struct TrackList: View {
     @Environment(Player.self) private var player
     let songs: [Song]
     var cover: Playlist? = nil
+    var added: [Int: Int64] = [:]
+    var newestFirst = false
+    var showsControls = true
+    @State private var query = ""
+    @State private var order: TrackOrder = .original
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("筛选歌曲、歌手或专辑", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.done)
+                if !query.isEmpty {
+                    Button("清除", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .background(.quaternary, in: .rect(cornerRadius: 12))
+            Menu {
+                Picker("排序方式", selection: $order) {
+                    ForEach(TrackOrder.allCases, id: \.self) { mode in
+                        if mode == .original {
+                            Text(newestFirst ? "最近添加" : mode.rawValue).tag(mode)
+                        } else if mode == .newest || mode == .oldest {
+                            if !added.isEmpty || (newestFirst && mode == .oldest) {
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        } else { Text(mode.rawValue).tag(mode) }
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down.circle" + (order == .original ? "" : ".fill"))
+                    .font(.title2).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("排序方式")
+            .accessibilityValue(newestFirst && order == .original ? "最近添加" : order.rawValue)
+        }
+        .padding(.top, 12)
+    }
+
     var body: some View {
+        let visible = order.apply(to: songs, query: query, added: added)
         ScrollView {
             LazyVStack(spacing: 0) {
                 if let cover {
@@ -168,82 +197,33 @@ struct TrackList: View {
                         .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
                         .padding(.vertical, 22)
                     Text(cover.name).font(.title2.bold()).multilineTextAlignment(.center)
-                    Text("可见曲目 · \(songs.count) 首").foregroundStyle(.secondary).font(.subheadline).padding(5)
+                    Text("可见曲目 · \(visible.count) 首").foregroundStyle(.secondary).font(.subheadline).padding(5)
                 }
-                if let first = songs.first {
+                if showsControls { controls }
+                if visible.isEmpty {
+                    if query.isEmpty {
+                        ContentUnavailableView("暂无歌曲", systemImage: "music.note.list")
+                    } else { ContentUnavailableView.search(text: query) }
+                }
+                if let first = visible.first {
                     HStack {
-                        Button { player.play(first, in: songs) } label: {
+                        Button { player.play(first, in: visible) } label: {
                             Label("播放", systemImage: "play.fill").frame(maxWidth: .infinity)
                         }
                         Button {
-                            let list = songs.shuffled()
+                            let list = visible.shuffled()
                             if let start = list.first { player.play(start, in: list) }
                         } label: {
                             Label("随机播放", systemImage: "shuffle").frame(maxWidth: .infinity)
                         }
                     }.font(.headline).buttonStyle(.bordered).controlSize(.large).padding(.vertical, 16)
                 }
-                ForEach(songs) { song in
-                    SongRow(song: song, songs: songs)
+                ForEach(visible) { song in
+                    SongRow(song: song, songs: visible)
                     Divider().padding(.leading, 64)
                 }
             }.padding(.horizontal, 20)
         }
-        .overlay {
-            if songs.isEmpty { ContentUnavailableView("暂无歌曲", systemImage: "music.note.list") }
-        }
-    }
-}
-
-private enum SectionTab: String, CaseIterable {
-    case discover = "发现"
-    case library = "我的"
-    case search = "搜索"
-
-    var icon: String {
-        switch self {
-        case .discover: "music.note.house.fill"
-        case .library: "person.crop.circle.fill"
-        case .search: "magnifyingglass"
-        }
-    }
-}
-
-private struct CompactTabs: View {
-    @Binding var selection: SectionTab
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Namespace private var highlight
-    @ScaledMetric(relativeTo: .caption) private var buttonWidth: CGFloat = 76
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(SectionTab.allCases, id: \.self) { tab in
-                let selected = tab == selection
-                Button {
-                    withAnimation(reduced ? nil : .snappy(duration: 0.28)) { selection = tab }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.icon).font(.system(size: 21, weight: .medium))
-                            .frame(height: 23)
-                        Text(tab.rawValue).font(.caption2.weight(.semibold)).lineLimit(1)
-                    }
-                    .frame(width: min(86, max(66, buttonWidth)), height: 50)
-                    .foregroundStyle(selected ? Color.pink : Color.primary)
-                    .background {
-                        if selected {
-                            Capsule().fill(.primary.opacity(0.09))
-                                .matchedGeometryEffect(id: "selected", in: highlight)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.rawValue)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(5)
-        .glassEffect(.regular, in: Capsule())
-        .accessibilityElement(children: .contain)
+        .scrollDismissesKeyboard(.interactively)
     }
 }

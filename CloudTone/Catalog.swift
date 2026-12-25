@@ -134,10 +134,32 @@ struct Catalog: Sendable {
     }
 
     func tracks(_ id: Int) async throws -> [Song] {
+        try await playlist(id).songs
+    }
+
+    func playlist(_ id: Int) async throws -> PlaylistTracks {
         let response = try await get(direct ? "v6/playlist/detail" : "playlist/detail",
                                      ["id": String(id), "n": "500"])
-        guard let tracks = response.playlist?.tracks else { throw CatalogError.invalidResponse }
-        return tracks.map(\.song)
+        guard let data = response.playlist, data.tracks != nil || data.trackIds != nil else {
+            throw CatalogError.invalidResponse
+        }
+        return PlaylistTracks(data)
+    }
+
+    // Playlist detail can contain many more IDs than full records.
+    func completing(_ page: PlaylistTracks) async throws -> PlaylistTracks {
+        let present = Set(page.songs.map(\.id))
+        let missing = page.ids.filter { !present.contains($0) }
+        var result = page
+        for start in stride(from: 0, to: missing.count, by: 80) {
+            try Task.checkCancellation()
+            let batch = missing[start...].prefix(80).map(String.init).joined(separator: ",")
+            let reply = try await get("song/detail", ["ids": direct ? "[\(batch)]" : batch])
+            guard let tracks = reply.songs else { throw CatalogError.invalidResponse }
+            result.songs.append(contentsOf: tracks.map(\.song))
+        }
+        result.restoreOrder()
+        return result
     }
 
     func search(_ query: String) async throws -> [Song] {
@@ -179,7 +201,15 @@ struct Catalog: Sendable {
         let hotSongs: [Track]?
         let data: [Stream]?
         let lrc: Lyrics?
-        struct Collection: Decodable { let tracks: [Track]?; let songs: [Track]? }
+        struct Collection: Decodable {
+            struct Entry: Decodable {
+                let id: Int
+                let at: Int64?
+            }
+            let tracks: [Track]?
+            let songs: [Track]?
+            let trackIds: [Entry]?
+        }
         struct Lyrics: Decodable { let lyric: String? }
         struct Stream: Decodable {
             let id: Int
@@ -327,5 +357,74 @@ extension Catalog {
         let reply = try await get(direct ? "artist/\(artistID)" : "artists",
                                   direct ? [:] : ["id":String(artistID)])
         return (reply.hotSongs ?? []).map(\.song)
+    }
+}
+
+struct PlaylistTracks: Sendable {
+    let ids: [Int]
+    let added: [Int: Int64]
+    var songs: [Song]
+
+    init(ids: [Int]) {
+        var seen = Set<Int>()
+        self.ids = ids.filter { seen.insert($0).inserted }
+        added = [:]
+        songs = []
+    }
+
+    init(_ data: Catalog.Response.Collection) {
+        let entries = data.trackIds ?? []
+        let tracks = data.tracks ?? []
+        var seen = Set<Int>()
+        ids = (entries.map(\.id) + tracks.map(\.id)).filter { seen.insert($0).inserted }
+        var times = [Int: Int64]()
+        for entry in entries {
+            if let time = entry.at, time > 0 { times[entry.id] = time }
+        }
+        added = times
+        songs = tracks.map(\.song)
+        restoreOrder()
+    }
+
+    mutating func restoreOrder() {
+        let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        songs = ids.compactMap { byID[$0] }
+    }
+
+    var newestFirst: [Song] {
+        TrackOrder.newest.apply(to: songs, added: added)
+    }
+}
+
+enum TrackOrder: String, CaseIterable {
+    case original = "歌单顺序"
+    case newest = "最近添加"
+    case oldest = "最早添加"
+    case title = "歌曲名"
+    case artist = "歌手"
+    case album = "专辑"
+    case length = "时长"
+
+    func apply(to songs: [Song], query: String = "", added: [Int: Int64] = [:]) -> [Song] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = term.isEmpty ? songs : songs.filter {
+            $0.name.localizedStandardContains(term) || $0.artist.localizedStandardContains(term)
+                || $0.album.localizedStandardContains(term)
+        }
+        // Swift's stable sort preserves playlist order for equal or missing dates.
+        switch self {
+        case .original: return matches
+        case .newest, .oldest:
+            if added.isEmpty { return self == .newest ? matches : Array(matches.reversed()) }
+            return matches.sorted { lhs, rhs in
+                guard let left = added[lhs.id] else { return false }
+                guard let right = added[rhs.id] else { return true }
+                return self == .newest ? left > right : left < right
+            }
+        case .title: return matches.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .artist: return matches.sorted { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
+        case .album: return matches.sorted { $0.album.localizedStandardCompare($1.album) == .orderedAscending }
+        case .length: return matches.sorted { $0.seconds < $1.seconds }
+        }
     }
 }

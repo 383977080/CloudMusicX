@@ -112,22 +112,29 @@ struct Discover: View {
     }
 
     private var dailySection: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(RecommendationKind.allCases, id: \.self) { kind in
-                NavigationLink {
-                    RecommendationPage(kind: kind, seed: seed, initialDaily: daily)
-                } label: {
-                    RecommendationCard(kind: kind, date: date,
-                                       artwork: kind == .daily ? daily.first?.art : seed?.art)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
-                .disabled(kind != .daily && seed == nil && loading)
+        VStack(alignment: .leading, spacing: 12) {
+            heading("专属精选推荐")
+            ScrollView(.horizontal) {
+                HStack(spacing: 12) {
+                    ForEach(RecommendationKind.allCases, id: \.self) { kind in
+                        NavigationLink {
+                            RecommendationPage(kind: kind, seed: seed, initialDaily: daily)
+                        } label: {
+                            RecommendationCard(kind: kind, date: date,
+                                               artwork: kind == .daily ? daily.first?.art : seed?.art)
+                        }
+                        .buttonStyle(.plain)
+                        .containerRelativeFrame(.horizontal) { width, _ in
+                            min(316, (width - 12) * 2 / 3)
+                        }
+                        .disabled(kind != .daily && seed == nil && loading)
+                    }
+                }.scrollTargetLayout()
             }
-        }
-        .frame(maxWidth: 650)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20).padding(.top, 6)
+            .safeAreaPadding(.horizontal, 20)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+        }.padding(.top, 6)
     }
 
     private func card(_ list: Playlist) -> some View {
@@ -179,21 +186,41 @@ struct Discover: View {
 struct PlaylistView: View {
     @Environment(Player.self) private var player
     let list: Playlist
-    @State private var songs: [Song]?
+    @State private var page: PlaylistTracks?
+    @State private var loadingMore = false
     @State private var failure: String?
     @State private var retry = 0
 
     var body: some View {
         Group {
             if let failure { RetryPanel(message: failure) { retry += 1 } }
-            else if let songs { TrackList(songs: songs, cover: list) }
+            else if let page {
+                TrackList(songs: page.songs, cover: list, added: page.added)
+                    .safeAreaInset(edge: .bottom) {
+                        if loadingMore { ProgressView("正在加载其余歌曲…").padding(8).background(.regularMaterial, in: .capsule) }
+                        else if page.ids.count > page.songs.count {
+                            Button("部分歌曲暂不可用，重试") { retry += 1 }.buttonStyle(.bordered)
+                        }
+                    }
+            }
             else { ProgressView() }
         }
         .navigationTitle("歌单").navigationBarTitleDisplayMode(.inline)
         .task(id: "\(player.sourceKey)|\(retry)") {
             failure = nil
-            do { songs = try await player.catalog.tracks(list.id) }
-            catch { if !Task.isCancelled { failure = error.localizedDescription } }
+            let catalog = player.catalog
+            do {
+                let initial = try await catalog.playlist(list.id)
+                try Task.checkCancellation()
+                page = initial
+                loadingMore = initial.ids.count > initial.songs.count
+                if loadingMore {
+                    let complete = try? await catalog.completing(initial)
+                    guard !Task.isCancelled else { return }
+                    if let complete { page = complete }
+                    loadingMore = false
+                }
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }
 }

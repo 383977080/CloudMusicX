@@ -20,27 +20,30 @@ struct RecommendationCard: View {
     let artwork: URL?
 
     var body: some View {
-        VStack(spacing: 9) {
-            Rectangle().fill(LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    GeometryReader { proxy in
-                        let edge = proxy.size.width
-                        ZStack {
-                            if let artwork {
-                                Artwork(url: artwork, radius: 0, pixels: 300)
-                                    .blur(radius: 7).scaleEffect(1.2).opacity(0.28)
-                            }
-                            motif(edge)
-                        }.frame(width: edge, height: edge)
-                    }
+        Rectangle()
+            .fill(LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
+                GeometryReader { proxy in
+                    let edge = proxy.size.width
+                    ZStack {
+                        if let artwork {
+                            Artwork(url: artwork, radius: 0, pixels: 600)
+                                .blur(radius: 10).scaleEffect(1.2).opacity(0.28)
+                        }
+                        motif(edge).offset(y: -edge * 0.10)
+                    }.frame(width: edge, height: proxy.size.height)
                 }
-                .clipShape(.rect(cornerRadius: 17))
-                .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.06)))
-            Text(kind.rawValue).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(kind.rawValue)
+            }
+            .overlay(alignment: .bottomLeading) {
+                LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
+                Text(kind.rawValue).font(.title.bold()).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.65).padding(18)
+            }
+            .clipShape(.rect(cornerRadius: 17))
+            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.06)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(kind.rawValue)
     }
 
     @ViewBuilder private func motif(_ edge: CGFloat) -> some View {

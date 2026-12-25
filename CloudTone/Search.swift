@@ -73,7 +73,7 @@ struct Search: View {
                     RetryPanel(message: failure) { retry += 1 }
                 } else if let results {
                     if results.isEmpty { ContentUnavailableView.search(text: term) }
-                    else { TrackList(songs: results) }
+                    else { TrackList(songs: results, showsControls: false) }
                 } else { ProgressView("正在搜索") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

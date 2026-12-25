@@ -148,7 +148,7 @@ final class Player {
     }
     func like(_ song: Song) {
         if account.profile != nil {
-            Task { await account.toggleLike(song.id) }
+            Task { await account.toggleLike(song) }
             return
         }
         if liked(song) { favorites.removeAll { $0.id == song.id } }

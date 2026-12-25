@@ -1,70 +1,56 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
+private let albumColumns = [GridItem(.adaptive(minimum: 132, maximum: 225), spacing: 14, alignment: .top)]
+
 struct Library: View {
     @Environment(Player.self) private var player
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var preferences = false
     @State private var login = false
     @State private var confirmLogout = false
     private var account: Account { player.account }
+    private var likes: [Song] { account.profile == nil ? player.favorites : account.likedSongs }
 
     var body: some View {
-        List {
-            Section {
-                if let user = account.profile {
-                    HStack(spacing: 16) {
-                        Artwork(url: Catalog.secureURL(user.avatarUrl), radius: 40).frame(width: 72, height: 72)
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(user.nickname).font(.title2.bold())
-                            Label(account.vip ?? ((user.vipType ?? 0) > 0 ? "VIP 会员" : "网易云音乐"),
-                                  systemImage: (user.vipType ?? 0) > 0 ? "crown.fill" : "music.note")
-                                .font(.subheadline.weight(.medium)).foregroundStyle(.pink)
-                        }
-                        Spacer()
-                        if account.busy { ProgressView() }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                let columns = typeSize.isAccessibilitySize ? 1 : 3
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)) {
+                    NavigationLink { LikedMusic() } label: {
+                        LibraryTile(title: "我喜欢的音乐", art: likes.first?.art, icon: "heart.fill",
+                                    color: .pink, count: account.likedIDs?.count ?? likes.count)
                     }
-                } else {
-                    Button { login = true } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "person.crop.circle.fill").font(.system(size: 56)).foregroundStyle(.tertiary)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("登录网易云音乐").font(.headline).foregroundStyle(.primary)
-                                Text("查看喜欢的音乐和私人歌单").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "qrcode").font(.title2).foregroundStyle(.pink)
-                        }
-                    }.buttonStyle(.plain)
+                    collection("自建歌单", created: true, icon: "music.note.list", color: .indigo)
+                    collection("收藏歌单", created: false, icon: "bookmark.fill", color: .orange)
                 }
-                if let notice = account.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-            }.listRowSeparator(.hidden)
+                .buttonStyle(.plain)
+                .padding(.top, 6)
 
-            if let list = account.likedList {
-                NavigationLink { PlaylistView(list: list) } label: {
-                    Label("我喜欢的音乐", systemImage: "heart.fill").badge(account.likedIDs?.count ?? list.trackCount ?? 0)
+                accountRow
+                if let notice = account.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                Divider()
+                HStack {
+                    Text("最近喜欢").font(.title2.bold())
+                    if account.loadingLikes { ProgressView() }
                 }
-            }
-            if account.profile == nil || !player.favorites.isEmpty {
-                NavigationLink {
-                    TrackList(songs: player.favorites).navigationTitle("本地收藏")
-                } label: { Label("本地收藏", systemImage: "star.fill").badge(player.favorites.count) }
-            }
-            NavigationLink {
-                TrackList(songs: player.history).navigationTitle("最近播放")
-            } label: { Label("最近播放", systemImage: "clock.arrow.circlepath").badge(player.history.count) }
-            if account.profile != nil {
-                playlistSection("自建歌单", account.created)
-                playlistSection("收藏歌单", account.saved)
-                Section {
-                    Button("退出登录", role: .destructive) { confirmLogout = true }
-                } footer: { Text("喜欢操作会同步到网易云音乐。最近播放与本地收藏仅保存在此设备。") }
-            } else if !player.history.isEmpty {
-                Section("最近播放") {
+                if account.likesIncomplete {
+                    Button("部分收藏未能加载，点此重试") { Task { await account.refresh() } }
+                        .font(.subheadline)
+                }
+                if !likes.isEmpty {
+                    likedCovers(likes)
+                } else if !account.loadingLikes && !account.busy && !account.likesIncomplete {
+                    Text("点按歌曲旁的爱心，喜欢的歌曲会显示在这里。")
+                        .foregroundStyle(.secondary)
+                }
+                if account.profile == nil && !player.history.isEmpty {
+                    Text("最近播放").font(.title2.bold())
                     ForEach(player.history.prefix(6)) { song in SongRow(song: song, songs: player.history) }
                 }
             }
+            .padding(.horizontal, 20).padding(.bottom, 24)
         }
-        .listStyle(.plain)
         .navigationTitle("我的")
         .toolbar { Button("设置", systemImage: "gearshape") { preferences = true } }
         .refreshable { if player.gateway.isEmpty { await account.refresh() } }
@@ -75,21 +61,145 @@ struct Library: View {
         }
     }
 
-    private func playlistSection(_ title: String, _ lists: [Playlist]) -> some View {
-        Section {
-            if lists.isEmpty { Text(account.busy ? "载入中…" : "暂无歌单").foregroundStyle(.secondary) }
-            ForEach(lists) { list in
-                NavigationLink { PlaylistView(list: list) } label: {
-                    HStack(spacing: 12) {
-                        Artwork(url: list.art).frame(width: 60, height: 60)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(list.name).lineLimit(2)
-                            Text("\(list.trackCount ?? 0) 首").font(.subheadline).foregroundStyle(.secondary)
-                        }
+    @ViewBuilder private func collection(_ title: String, created: Bool, icon: String, color: Color) -> some View {
+        let lists = created ? account.created : account.saved
+        let tile = LibraryTile(title: title, art: lists.first?.art, icon: icon, color: color,
+                               count: account.profile == nil ? nil : lists.count)
+        if account.profile == nil {
+            Button { login = true } label: { tile }
+        } else {
+            NavigationLink { PlaylistGallery(title: title, created: created) } label: { tile }
+        }
+    }
+
+    private var accountRow: some View {
+        HStack(spacing: 10) {
+            if let user = account.profile {
+                Artwork(url: Catalog.secureURL(user.avatarUrl), radius: 22).frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(user.nickname).font(.headline)
+                    Text(account.vip ?? ((user.vipType ?? 0) > 0 ? "VIP 会员" : "网易云音乐"))
+                        .font(.subheadline).foregroundStyle(.pink)
+                }.lineLimit(1)
+                if account.busy { ProgressView() }
+            } else {
+                Button("登录网易云音乐", systemImage: "qrcode") { login = true }.font(.headline)
+            }
+            Spacer(minLength: 0)
+            NavigationLink { TrackList(songs: player.history).navigationTitle("最近播放") } label: {
+                Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
+            }.accessibilityLabel("最近播放")
+            Menu {
+                if account.profile == nil || !player.favorites.isEmpty {
+                    NavigationLink {
+                        TrackList(songs: player.favorites, newestFirst: true).navigationTitle("本地收藏")
+                    } label: { Label("本地收藏", systemImage: "star.fill") }
+                }
+                if account.profile != nil {
+                    Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                        confirmLogout = true
                     }
                 }
+            } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+            .accessibilityLabel("更多")
+        }.font(.title3)
+    }
+
+    private func likedCovers(_ songs: [Song]) -> some View {
+        LazyVGrid(columns: albumColumns, spacing: 20) {
+            ForEach(songs) { song in
+                Button { player.play(song, in: songs) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Artwork(url: song.art, radius: 12, pixels: 600)
+                            .aspectRatio(1, contentMode: .fit).padding(.bottom, 4)
+                        Text(song.name).font(.body).lineLimit(1)
+                        Text(song.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.buttonStyle(.plain)
             }
-        } header: { Text(title).font(.title2.bold()).foregroundStyle(.primary) }
+        }
+    }
+}
+
+private struct LibraryTile: View {
+    let title: String
+    let art: URL?
+    let icon: String
+    let color: Color
+    let count: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            RoundedRectangle(cornerRadius: 12).fill(color.gradient)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let art {
+                        Artwork(url: art, radius: 12, pixels: 480)
+                            .overlay(alignment: .bottomLeading) {
+                                Image(systemName: icon).font(.footnote.bold()).foregroundStyle(.white)
+                                    .frame(width: 28, height: 28)
+                                    .background(.black.opacity(0.48), in: .circle).padding(7)
+                            }
+                    } else {
+                        Image(systemName: icon).font(.largeTitle).foregroundStyle(.white)
+                    }
+                }
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            if let count {
+                Text("\(count)").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct LikedMusic: View {
+    @Environment(Player.self) private var player
+    var body: some View {
+        let account = player.account
+        let songs = account.profile == nil ? player.favorites : account.likedSongs
+        Group {
+            if songs.isEmpty && (account.busy || account.loadingLikes) { ProgressView() }
+            else {
+                TrackList(songs: songs, newestFirst: true)
+                    .safeAreaInset(edge: .bottom) {
+                        if account.likesIncomplete {
+                            Button("部分收藏未能加载，重试") { Task { await account.refresh() } }.buttonStyle(.bordered)
+                        }
+                    }
+            }
+        }.navigationTitle("我喜欢的音乐")
+    }
+}
+
+private struct PlaylistGallery: View {
+    @Environment(Player.self) private var player
+    let title: String
+    let created: Bool
+
+    var body: some View {
+        let lists = created ? player.account.created : player.account.saved
+        Group {
+            if lists.isEmpty {
+                if player.account.busy { ProgressView() }
+                else { ContentUnavailableView("暂无歌单", systemImage: "music.note.list") }
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: albumColumns, spacing: 20) {
+                        ForEach(lists) { list in
+                            NavigationLink { PlaylistView(list: list) } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Artwork(url: list.art, radius: 12, pixels: 600).aspectRatio(1, contentMode: .fit)
+                                    Text(list.name).lineLimit(2).multilineTextAlignment(.leading)
+                                    Text("\(list.trackCount ?? 0) 首").font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(20)
+                }
+            }
+        }.navigationTitle(title)
     }
 }
 

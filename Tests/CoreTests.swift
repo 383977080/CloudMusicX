@@ -55,6 +55,37 @@ struct CoreTests {
         precondition(AudioQuality.allCases.map(\.rawValue) == [128000,192000,320000,999000])
         let item = try JSONDecoder().decode(Playlist.self, from: Data(#"{"id":1,"name":"Liked","specialType":5,"userId":42}"#.utf8))
         precondition(item.userId == 42 && item.specialType == 5)
+        let payload = try Catalog.decode(Data(#"""
+        {"code":200,"playlist":{
+          "trackIds":[{"id":1,"at":1734567890123},{"id":2,"at":1734567890456},{"id":3,"at":1734567890456},{"id":4,"at":0},{"id":5}],
+          "tracks":[
+            {"id":2,"name":"A 10","dt":4000,"ar":[{"name":"Beta"}],"al":{"name":"D"}},
+            {"id":1,"name":"A 2","dt":7000,"ar":[{"name":"Café"}],"al":{"name":"A"}},
+            {"id":4,"name":"D","dt":8000,"ar":[{"name":"D"}],"al":{"name":"E"}},
+            {"id":3,"name":"A 10","dt":5000,"ar":[{"name":"Alpha"}],"al":{"name":"夜空"}}
+          ]}}
+        """#.utf8))
+        var page = PlaylistTracks(payload.playlist!)
+        precondition(page.songs.map(\.id) == [1,2,3,4])
+        precondition(page.newestFirst.map(\.id) == [2,3,1,4])
+        precondition(TrackOrder.oldest.apply(to: page.songs, added: page.added).map(\.id) == [1,2,3,4])
+        precondition(TrackOrder.newest.apply(to: page.songs) == page.songs)
+        precondition(TrackOrder.oldest.apply(to: page.songs) == Array(page.songs.reversed()))
+        precondition(TrackOrder.title.apply(to: page.songs).map(\.id) == [1,2,3,4])
+        precondition(TrackOrder.artist.apply(to: page.songs, query: " a 10 ").map(\.id) == [3,2])
+        precondition(TrackOrder.album.apply(to: Array(page.songs.prefix(2))).map(\.id) == [1,2])
+        precondition(TrackOrder.original.apply(to: page.songs, query: "CAFE").first?.id == 1)
+        precondition(TrackOrder.original.apply(to: page.songs, query: "夜空").first?.id == 3)
+        precondition(TrackOrder.title.apply(to: page.songs, query: "缺少").isEmpty)
+        let visible = TrackOrder.length.apply(to: page.songs, query: "A ")
+        precondition(visible.map(\.id) == [2,3,1])
+        var filtered = PlayQueue()
+        filtered.load(visible, startingAt: visible[0])
+        precondition(filtered.songs == visible && filtered.advance(1, automatic: true) && filtered.current?.id == 3)
+        page.songs.insert(Song(id: 5, name: "E", artist: "", album: "", art: nil, seconds: 0), at: 0)
+        page.restoreOrder()
+        precondition(page.newestFirst.map(\.id) == [2,3,1,4,5])
+        print("PASS: playlist dates, stable ordering, missing dates, search fields and filtered queue")
         let hot = try Catalog.hotTerms(from: Data(#"{"code":200,"result":{"hots":[{"first":" A "},{"first":"B"},{"first":"A"},{"first":""}]}}"#.utf8))
         precondition(hot == ["A", "B"])
         let related = try Catalog.decode(Data(#"{"code":200,"songs":[{"id":3,"name":"Demo","ar":[{"id":8,"name":"B"},{"id":9,"name":"C"}]},{"id":4,"name":"Demo 2","artists":[{"id":9,"name":"C"}]}]}"#.utf8))

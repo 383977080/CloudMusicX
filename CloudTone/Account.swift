@@ -178,6 +178,11 @@ final class Account {
     private(set) var frequent: [Song] = []
     private(set) var vip: String?
     private(set) var likedIDs: Set<Int>?
+    private(set) var likedSongs: [Song] = []
+    private(set) var loadingLikes = false
+    private(set) var likesIncomplete = false
+    @ObservationIgnored private var likeEdits: [Song] = []
+    @ObservationIgnored private var likesTask: Task<Void, Never>?
     private(set) var busy = false
     var notice: String?
     var likeError: String?
@@ -194,7 +199,13 @@ final class Account {
         api = NetEase()
         profile = nil
         lists = []
+        likesTask?.cancel()
+        likeEdits = []
+        likesTask = nil
         likedIDs = nil
+        likedSongs = []
+        loadingLikes = false
+        likesIncomplete = false
         activeLikes = []
         frequent = []
         vip = nil
@@ -203,7 +214,7 @@ final class Account {
     }
 
     func refresh() async {
-        guard api.hasSession, !busy else { return }
+        guard api.hasSession, !busy, activeLikes.isEmpty else { return }
         busy = true
         let version = revision
         defer { if version == revision { busy = false } }
@@ -233,17 +244,54 @@ final class Account {
         vip = level
         if let page { lists = page }
         if let week { frequent = week }
-        if let ids = liked?.ids, activeLikes.isEmpty { likedIDs = Set(ids) }
-        if likedIDs == nil, let list = likedList,
-           let songs = try? await Catalog(gateway: "", session: session).tracks(list.id), version == revision {
-            likedIDs = Set(songs.map(\.id))
-        }
-        guard version == revision else { return }
+        if let ids = liked?.ids { likedIDs = Set(ids) }
+        loadLikedSongs(listID: likedList?.id, fallback: liked?.ids)
         notice = page == nil ? "歌单加载失败，请下拉重试。" : nil
         if !SessionStore.save(session) { notice = "签名未提供可用的钥匙串。登录仅在本次运行有效。" }
     }
 
-    func toggleLike(_ id: Int) async {
+    private func loadLikedSongs(listID: Int?, fallback: [Int]?) {
+        likesTask?.cancel()
+        likeEdits = []
+        loadingLikes = true
+        likesIncomplete = false
+        let catalog = Catalog(gateway: "", session: session)
+        let version = revision
+        likesTask = Task {
+            defer { if version == revision && !Task.isCancelled { loadingLikes = false } }
+            var page: PlaylistTracks?
+            if let listID { page = try? await catalog.playlist(listID) }
+            guard version == revision, !Task.isCancelled else { return }
+            if page == nil, let fallback { page = PlaylistTracks(ids: fallback) }
+            guard var page else { likesIncomplete = true; return }
+            if fallback == nil { likedIDs = Set(page.ids) }
+            if !page.songs.isEmpty || page.ids.isEmpty { mergeLikes(page) }
+            if page.ids.count > page.songs.count {
+                do {
+                    page = try await catalog.completing(page)
+                    guard version == revision, !Task.isCancelled else { return }
+                    mergeLikes(page)
+                    likesIncomplete = page.songs.count < page.ids.count
+                } catch {
+                    if version == revision && !Task.isCancelled { likesIncomplete = true }
+                }
+            }
+        }
+    }
+
+    // Preserve changes confirmed while a large playlist was loading.
+    private func mergeLikes(_ page: PlaylistTracks) {
+        for song in likeEdits {
+            if likedSongs.contains(where: { $0.id == song.id }) { likedIDs?.insert(song.id) }
+            else { likedIDs?.remove(song.id) }
+        }
+        let edited = Set(likeEdits.map(\.id))
+        likedSongs = likeEdits.filter { likedIDs?.contains($0.id) == true }
+            + page.newestFirst.filter { !edited.contains($0.id) && likedIDs?.contains($0.id) != false }
+    }
+
+    func toggleLike(_ song: Song) async {
+        let id = song.id
         struct Status: Decodable { let code: Int }
         guard let likedIDs, !busy else { likeError = "请先在「我的」下拉刷新喜欢列表。"; return }
         guard activeLikes.insert(id).inserted else { return }
@@ -254,7 +302,15 @@ final class Account {
             let r: Status = try await api.call("radio/like", ["trackId":"\(id)", "like":String(like), "alg":"itembased", "time":"3"])
             guard version == revision else { return }
             guard r.code == 200 else { throw CatalogError.service(r.code) }
-            if like { self.likedIDs?.insert(id) } else { self.likedIDs?.remove(id) }
+            if loadingLikes {
+                likeEdits.removeAll { $0.id == id }
+                likeEdits.insert(song, at: 0)
+            }
+            likedSongs.removeAll { $0.id == id }
+            if like {
+                self.likedIDs?.insert(id)
+                likedSongs.insert(song, at: 0)
+            } else { self.likedIDs?.remove(id) }
         } catch { if version == revision { likeError = "网易云未确认这次修改，请稍后再试。" } }
     }
 

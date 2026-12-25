@@ -4,6 +4,7 @@ import MediaPlayer
 
 struct MiniPlayer: View {
     @Environment(Player.self) private var player
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let song: Song
     let expand: () -> Void
 
@@ -22,9 +23,11 @@ struct MiniPlayer: View {
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
                 }.frame(width: 40, height: 40)
             }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
-            Button { player.step(1) } label: {
-                Image(systemName: "forward.fill").frame(width: 40, height: 40)
-            }.accessibilityLabel("下一首")
+            if placement != .inline {
+                Button { player.step(1) } label: {
+                    Image(systemName: "forward.fill").frame(width: 40, height: 40)
+                }.accessibilityLabel("下一首")
+            }
         }.buttonStyle(.plain).padding(.horizontal, 12)
     }
 }
