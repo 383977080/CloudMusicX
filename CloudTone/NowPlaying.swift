@@ -59,51 +59,28 @@ struct NowPlaying: View {
 
     @State private var scrub: Double?
     @Namespace private var artwork
-    @GestureState private var slide: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.35, bounce: 0)))
+    private var slide: CGFloat = 0
+    @State private var closingSlide: CGFloat?
 
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
-                let wide = geo.size.width > geo.size.height
-                let inset = min(42, max(24, geo.size.width * 0.082))
-                let size = max(100, min(geo.size.width - 2 * inset, geo.size.height - 383, 510))
-                let gap = min(72, max(20, (geo.size.height - size - 360) * 0.70))
-                let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: page == .cover ? gap : 8))
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Button { dismiss() } label: {
-                            Capsule().fill(.white.opacity(0.49)).frame(width: 38, height: 5)
-                                .frame(maxWidth: .infinity).frame(height: wide ? 22 : 32).contentShape(Rectangle())
-                        }.accessibilityLabel("收起播放器")
-                        Spacer(minLength: 0)
-                        layout {
-                            VStack(spacing: 12) {
-                                if page != .cover { header(song, compact: true) }
-                                stage(song)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: wide ? max(180, geo.size.height - (page == .cover ? 52 : 116)) :
-                                            (page == .cover ? size : max(120, geo.size.height - (immersive ? 110 : 377))))
-                            }
-                            if !immersive {
-                                controls(song).frame(maxWidth: 540)
-                                    .transition(reduced ? .opacity : .move(edge: wide ? .trailing : .bottom).combined(with: .opacity))
-                            }
-                        }
-                        Color.clear.frame(height: wide ? 6 : 12).accessibilityHidden(true)
-                    }.padding(.horizontal, wide ? 24 : inset)
-                        .frame(minHeight: geo.size.height)
-                }.scrollBounceBehavior(.basedOnSize)
+                let safe = geo.safeAreaInsets
+                let distance = reduced ? 0 : (closingSlide ?? slide)
+                let progress = min(1, max(0, distance / 105))
+                let radius = min(54, geo.size.width * 0.13) * progress * (2 - progress)
+                playerContent(song, size: geo.size)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    // Include the safe areas and the enlarged, blurred artwork
+                    // inside the same continuous outline before scaling.
+                    .padding(safe)
+                    .background { backdrop(song) }
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .scaleEffect(1 - min(0.065, distance / 3500), anchor: .top)
+                    .offset(x: -safe.leading, y: distance - safe.top)
             }
-            .background {
-                ZStack {
-                    Color(white: 0.18)
-                    Artwork(url: song.art, radius: 0, pixels: 240)
-                        .scaleEffect(1.45).blur(radius: 65).id(song.id)
-                        .transition(.opacity)
-                    LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }.ignoresSafeArea().animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
-            }
+            .presentationBackground(.clear)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { reveal() })
             .simultaneousGesture(DragGesture(minimumDistance: 3).updating($dragging) { _, value, _ in
@@ -115,24 +92,97 @@ struct NowPlaying: View {
                 guard !Task.isCancelled, token == idleKey else { return }
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.4)) { controlsHidden = true }
             }
-            .offset(y: reduced ? 0 : slide)
-            .scaleEffect(reduced ? 1 : 1 - min(0.065,slide / 3500), anchor: .top)
-            .simultaneousGesture(DragGesture(minimumDistance: 16)
-                .updating($slide) { value, offset, _ in
-                    guard page == .cover || value.startLocation.y < 50 else { return }
-                    if value.translation.height > abs(value.translation.width) * 1.4 {
-                        offset = value.translation.height * 0.75
-                    }
-                }.onEnded { value in
-                    if (page == .cover || value.startLocation.y < 50),
-                       value.translation.height > abs(value.translation.width) * 1.4,
-                       value.predictedEndTranslation.height > 175 { dismiss() }
-                })
-            .animation(reduced ? nil : .spring(duration: 0.35), value: slide == 0)
+            .simultaneousGesture(dismissGesture)
             .preferredColorScheme(.dark)
             .tint(.white)
             .onChange(of: song.id) { scrub = nil; activity &+= 1 }
         }
+    }
+
+    private var dismissGesture: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .updating($slide) { value, offset, _ in
+                guard page == .cover || value.startLocation.y < 50 else { return }
+                if value.translation.height > abs(value.translation.width) * 1.4 {
+                    offset = value.translation.height * 0.75
+                }
+            }.onEnded { value in
+                guard page == .cover || value.startLocation.y < 50,
+                      value.translation.height > abs(value.translation.width) * 1.4,
+                      value.predictedEndTranslation.height > 175 else { return }
+                // Keep the rounded outline until the zoom to the mini player
+                // takes over, even after GestureState resets on finger-up.
+                closingSlide = value.translation.height * 0.75
+                dismiss()
+            }
+    }
+
+    private func backdrop(_ song: Song) -> some View {
+        ZStack {
+            Color(white: 0.18)
+            Artwork(url: song.art, radius: 0, pixels: 240)
+                .scaleEffect(1.45).blur(radius: 65).id(song.id)
+                .transition(.opacity)
+            LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }.animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
+    }
+
+    private func playerContent(_ song: Song, size: CGSize) -> some View {
+        let wide = size.width > size.height
+        let inset = min(42, max(24, size.width * 0.082))
+        let coverSize = max(100, min(size.width - 2 * inset, size.height - 383, 510))
+        let gap = min(72, max(20, (size.height - coverSize - 360) * 0.70))
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: page == .cover ? gap : 8))
+        let readingHeight = max(120, size.height - 377)
+        return ScrollView {
+            VStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Capsule().fill(.white.opacity(0.49)).frame(width: 38, height: 5)
+                        .frame(maxWidth: .infinity).frame(height: wide ? 22 : 32).contentShape(Rectangle())
+                }.accessibilityLabel("收起播放器")
+                Spacer(minLength: 0)
+                if page == .lyrics && !wide {
+                    VStack(spacing: 12) {
+                        header(song, compact: true)
+                        // Reserve the same space in both states. Only change how
+                        // much of the fixed lyric viewport is visible below.
+                        VStack(spacing: 8) {
+                            Color.clear.frame(height: readingHeight).allowsHitTesting(false)
+                            transport(song, wide: false)
+                        }
+                        .background {
+                            LyricsView(song: song, preview: scrub, immersive: immersive,
+                                       readingHeight: readingHeight).id(song.id)
+                        }
+                    }
+                } else {
+                    layout {
+                        VStack(spacing: 12) {
+                            if page != .cover { header(song, compact: true) }
+                            stage(song)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: wide ? max(180, size.height - (page == .cover ? 52 : 116)) :
+                                        (page == .cover ? coverSize : readingHeight))
+                        }
+                        transport(song, wide: wide)
+                    }
+                }
+                Color.clear.frame(height: wide ? 6 : 12).accessibilityHidden(true)
+            }
+            .padding(.horizontal, wide ? 24 : inset)
+            .frame(minHeight: size.height)
+        }.scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func transport(_ song: Song, wide: Bool) -> some View {
+        controls(song)
+            .frame(maxWidth: 540)
+            .opacity(immersive ? 0 : 1)
+            .offset(x: immersive && wide && !reduced ? 50 : 0,
+                    y: immersive && !wide && !reduced ? 50 : 0)
+            .allowsHitTesting(!immersive)
+            .accessibilityHidden(immersive)
     }
 
     private func change(_ target: Page) {

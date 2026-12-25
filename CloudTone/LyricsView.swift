@@ -5,6 +5,7 @@ struct LyricsView: View {
     let song: Song
     let preview: Double?
     let immersive: Bool
+    var readingHeight: CGFloat? = nil
     @State private var verses: [Verse]?
     @State private var failure: String?
     @State private var retry = 0
@@ -14,7 +15,7 @@ struct LyricsView: View {
             if let failure { RetryPanel(message: failure) { retry += 1 } }
             else if let verses {
                 if verses.isEmpty { Text("暂无同步歌词").foregroundStyle(.secondary) }
-                else { SyncedLyrics(lines: verses, preview: preview, immersive: immersive) }
+                else { SyncedLyrics(lines: verses, preview: preview, immersive: immersive, readingHeight: readingHeight) }
             } else { ProgressView() }
         }
         .task(id: retry) {
@@ -36,16 +37,18 @@ private struct SyncedLyrics: View {
     let lines: [Verse]
     let preview: Double?
     let immersive: Bool
+    var readingHeight: CGFloat? = nil
     @State private var active: Int?
     @State private var browsing = false
     private let lineSpacing: CGFloat = 23
 
-    private func anchor(in height: CGFloat) -> UnitPoint {
+    private func anchor(in height: CGFloat, visible: CGFloat) -> UnitPoint {
         let line = UIFont.systemFont(ofSize: lyricsSize, weight: .bold).lineHeight
-        // scrollTo aligns the same fractional point of the row and viewport.
-        // Subtract one line plus the gap while staying below the top fade.
-        let shift = (line + lineSpacing) / max(1, height - line)
-        return UnitPoint(x: 0.5, y: max(0.105, 0.27 - shift))
+        // Keep the original reading position in points, independent of the
+        // area uncovered when the transport fades. scrollTo aligns both frames.
+        let available = max(1, visible - line)
+        let top = max(available * 0.105, available * 0.27 - line - lineSpacing)
+        return UnitPoint(x: 0.5, y: top / max(1, height - line))
     }
 
     private func updateLine() {
@@ -55,7 +58,9 @@ private struct SyncedLyrics: View {
 
     var body: some View {
         GeometryReader { area in
-            let readingAnchor = anchor(in: area.size.height)
+            let visible = min(readingHeight ?? area.size.height, area.size.height)
+            let readingAnchor = anchor(in: area.size.height, visible: visible)
+            let revealedHeight = immersive ? area.size.height : visible
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: lineSpacing) {
@@ -72,16 +77,23 @@ private struct SyncedLyrics: View {
                 .onScrollPhaseChange { _, phase in
                     browsing = phase == .tracking || phase == .interacting || phase == .decelerating
                 }
-                .mask {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0), .init(color: .white, location: 0.09),
-                        .init(color: .white, location: 0.91), .init(color: .clear, location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
+                .mask(alignment: .top) {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                            .frame(height: visible * 0.09)
+                        Color.white
+                        LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: visible * 0.09)
+                    }
+                    .frame(height: revealedHeight)
                 }
+                .contentShape(Path(CGRect(x: 0, y: 0, width: area.size.width, height: revealedHeight)))
                 .onChange(of: active, initial: true) {
                     if !browsing { followLine(proxy, anchor: readingAnchor) }
                 }
-                .onChange(of: immersive) { followLine(proxy, anchor: readingAnchor) }
+                .onChange(of: readingAnchor) {
+                    if !browsing { followLine(proxy, anchor: readingAnchor) }
+                }
                 .onChange(of: preview) { updateLine() }
                 .onChange(of: player.position, initial: true) { updateLine() }
                 .task(id: player.playing) {
