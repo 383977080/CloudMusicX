@@ -179,6 +179,7 @@ final class Account {
     private(set) var vip: String?
     private(set) var likedIDs: Set<Int>?
     private(set) var likedSongs: [Song] = []
+    private(set) var likedAdded: [Int: Int64] = [:]
     private(set) var loadingLikes = false
     private(set) var likesIncomplete = false
     @ObservationIgnored private var likeEdits: [Song] = []
@@ -194,16 +195,17 @@ final class Account {
 
     func logout() {
         revision += 1
+        likesTask?.cancel()
         SessionStore.clear()
         api.session.invalidateAndCancel()
         api = NetEase()
         profile = nil
         lists = []
-        likesTask?.cancel()
         likeEdits = []
         likesTask = nil
         likedIDs = nil
         likedSongs = []
+        likedAdded = [:]
         loadingLikes = false
         likesIncomplete = false
         activeLikes = []
@@ -258,13 +260,16 @@ final class Account {
         let catalog = Catalog(gateway: "", session: session)
         let version = revision
         likesTask = Task {
+            guard version == revision, !Task.isCancelled else { return }
             defer { if version == revision && !Task.isCancelled { loadingLikes = false } }
             var page: PlaylistTracks?
             if let listID { page = try? await catalog.playlist(listID) }
             guard version == revision, !Task.isCancelled else { return }
             if page == nil, let fallback { page = PlaylistTracks(ids: fallback) }
             guard var page else { likesIncomplete = true; return }
-            if fallback == nil { likedIDs = Set(page.ids) }
+            // A truncated playlist may omit IDs that are still present in the likes response.
+            if let fallback { page.includeMissing(fallback) }
+            likedIDs = Set(page.ids)
             if !page.songs.isEmpty || page.ids.isEmpty { mergeLikes(page) }
             if page.ids.count > page.songs.count {
                 do {
@@ -281,7 +286,10 @@ final class Account {
 
     // Preserve changes confirmed while a large playlist was loading.
     private func mergeLikes(_ page: PlaylistTracks) {
+        let recentDates = likedAdded
+        likedAdded = page.added
         for song in likeEdits {
+            likedAdded[song.id] = recentDates[song.id]
             if likedSongs.contains(where: { $0.id == song.id }) { likedIDs?.insert(song.id) }
             else { likedIDs?.remove(song.id) }
         }
@@ -309,8 +317,12 @@ final class Account {
             likedSongs.removeAll { $0.id == id }
             if like {
                 self.likedIDs?.insert(id)
+                if !likedAdded.isEmpty { likedAdded[id] = Int64(Date().timeIntervalSince1970 * 1000) }
                 likedSongs.insert(song, at: 0)
-            } else { self.likedIDs?.remove(id) }
+            } else {
+                self.likedIDs?.remove(id)
+                likedAdded[id] = nil
+            }
         } catch { if version == revision { likeError = "网易云未确认这次修改，请稍后再试。" } }
     }
 

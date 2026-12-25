@@ -171,7 +171,7 @@ struct TrackList: View {
                         if mode == .original {
                             Text(newestFirst ? "最近添加" : mode.rawValue).tag(mode)
                         } else if mode == .newest || mode == .oldest {
-                            if !added.isEmpty || (newestFirst && mode == .oldest) {
+                            if newestFirst ? (mode == .oldest) : !added.isEmpty {
                                 Text(mode.rawValue).tag(mode)
                             }
                         } else { Text(mode.rawValue).tag(mode) }

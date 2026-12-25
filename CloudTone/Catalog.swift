@@ -99,6 +99,7 @@ struct Catalog: Sendable {
     }
 
     private func get(_ path: String, _ query: [String: String]) async throws -> Response {
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request(path, query))
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw CatalogError.invalidResponse }
@@ -361,7 +362,7 @@ extension Catalog {
 }
 
 struct PlaylistTracks: Sendable {
-    let ids: [Int]
+    private(set) var ids: [Int]
     let added: [Int: Int64]
     var songs: [Song]
 
@@ -384,6 +385,11 @@ struct PlaylistTracks: Sendable {
         added = times
         songs = tracks.map(\.song)
         restoreOrder()
+    }
+
+    mutating func includeMissing(_ other: [Int]) {
+        var known = Set(ids)
+        ids += other.filter { known.insert($0).inserted }
     }
 
     mutating func restoreOrder() {

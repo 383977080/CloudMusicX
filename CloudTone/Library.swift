@@ -9,6 +9,7 @@ struct Library: View {
     @State private var preferences = false
     @State private var login = false
     @State private var confirmLogout = false
+    @State private var localFavorites = false
     private var account: Account { player.account }
     private var likes: [Song] { account.profile == nil ? player.favorites : account.likedSongs }
 
@@ -52,6 +53,9 @@ struct Library: View {
             .padding(.horizontal, 20).padding(.bottom, 24)
         }
         .navigationTitle("我的")
+        .navigationDestination(isPresented: $localFavorites) {
+            TrackList(songs: player.favorites, newestFirst: true).navigationTitle("本地收藏")
+        }
         .toolbar { Button("设置", systemImage: "gearshape") { preferences = true } }
         .refreshable { if player.gateway.isEmpty { await account.refresh() } }
         .sheet(isPresented: $preferences) { SettingsView() }
@@ -91,9 +95,7 @@ struct Library: View {
             }.accessibilityLabel("最近播放")
             Menu {
                 if account.profile == nil || !player.favorites.isEmpty {
-                    NavigationLink {
-                        TrackList(songs: player.favorites, newestFirst: true).navigationTitle("本地收藏")
-                    } label: { Label("本地收藏", systemImage: "star.fill") }
+                    Button("本地收藏", systemImage: "star.fill") { localFavorites = true }
                 }
                 if account.profile != nil {
                     Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
@@ -162,7 +164,7 @@ private struct LikedMusic: View {
         Group {
             if songs.isEmpty && (account.busy || account.loadingLikes) { ProgressView() }
             else {
-                TrackList(songs: songs, newestFirst: true)
+                TrackList(songs: songs, added: account.likedAdded, newestFirst: true)
                     .safeAreaInset(edge: .bottom) {
                         if account.likesIncomplete {
                             Button("部分收藏未能加载，重试") { Task { await account.refresh() } }.buttonStyle(.bordered)
