@@ -38,6 +38,7 @@ private struct SyncedLyrics: View {
     let immersive: Bool
     @State private var active: Int?
     @State private var browsing = false
+    private let readingAnchor = UnitPoint(x: 0.5, y: 0.27)
 
     private func updateLine() {
         let current = Verse.current(in: lines, at: preview ?? player.lyricTime)
@@ -54,7 +55,9 @@ private struct SyncedLyrics: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, area.size.height * 0.43)
+                    // Leave room to align even the first and last lines at the reading position.
+                    .padding(.top, area.size.height * readingAnchor.y)
+                    .padding(.bottom, area.size.height * (1 - readingAnchor.y))
                 }
                 .scrollIndicators(.hidden)
                 .onScrollPhaseChange { _, phase in
@@ -67,9 +70,9 @@ private struct SyncedLyrics: View {
                     ], startPoint: .top, endPoint: .bottom)
                 }
                 .onChange(of: active, initial: true) {
-                    if !browsing { center(proxy) }
+                    if !browsing { followLine(proxy) }
                 }
-                .onChange(of: immersive) { center(proxy) }
+                .onChange(of: immersive) { followLine(proxy) }
                 .onChange(of: preview) { updateLine() }
                 .onChange(of: player.position, initial: true) { updateLine() }
                 .task(id: player.playing) {
@@ -84,9 +87,9 @@ private struct SyncedLyrics: View {
         }
     }
 
-    private func center(_ proxy: ScrollViewProxy) {
+    private func followLine(_ proxy: ScrollViewProxy) {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.42)) {
-            proxy.scrollTo(active ?? 0, anchor: .center)
+            proxy.scrollTo(active ?? 0, anchor: readingAnchor)
         }
     }
 

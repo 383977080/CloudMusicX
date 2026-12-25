@@ -240,11 +240,13 @@ struct NowPlaying: View {
                     .accessibilityLabel("下一首")
             }.font(.system(size: 32, weight: .medium)).buttonStyle(TransportPress()).padding(.vertical, 5)
             VolumeRow()
-            HStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 0) {
                 pageButton(.lyrics, "quote.bubble", "歌词").frame(maxWidth: .infinity)
                 OutputButton(presenting: $choosingRoute).frame(maxWidth: .infinity)
                 pageButton(.queue, "list.bullet", "播放队列").frame(maxWidth: .infinity)
-            }.font(.system(size: 21, weight: .medium))
+            }
+            .font(.system(size: 21, weight: .medium))
+            .padding(.bottom, 8)
         }
     }
 

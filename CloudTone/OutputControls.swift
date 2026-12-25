@@ -3,7 +3,8 @@ import AVKit
 import MediaPlayer
 import Combine
 
-// Keep the system volume control and align its thumb, not its outer UIKit frame.
+// Align the track in the volume row's coordinate space after UIKit lays out
+// the control. Track bounds can differ from the thumb and the outer view.
 private struct SystemVolume: UIViewRepresentable {
     final class Container: UIView {
         let slider = MPVolumeView(frame: .zero)
@@ -18,12 +19,26 @@ private struct SystemVolume: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            slider.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: 32)
-            let rect = slider.volumeSliderRect(forBounds: slider.bounds)
-            let thumb = slider.volumeThumbRect(forBounds: slider.bounds, volumeSliderRect: rect, value: 0.5)
-            let center = thumb.isEmpty ? rect.midY : thumb.midY
-            let correction = center > 0 ? min(6, max(-6, slider.bounds.midY - center)) : 0
-            slider.center = CGPoint(x: bounds.midX, y: bounds.midY + correction)
+            guard !bounds.isEmpty else { return }
+            slider.frame = bounds
+            slider.layoutIfNeeded()
+
+            let track = trackRect(in: slider) ?? slider.volumeSliderRect(forBounds: slider.bounds)
+            guard !track.isEmpty, track.midY.isFinite else { return }
+            slider.center.y += slider.bounds.midY - track.midY
+        }
+
+        // Only use public UISlider geometry. Some outputs have no adjustable
+        // slider, in which case MPVolumeView supplies its own layout rect.
+        private func trackRect(in view: UIView) -> CGRect? {
+            if let control = view as? UISlider, !control.isHidden {
+                let track = control.trackRect(forBounds: control.bounds)
+                if !track.isEmpty { return control.convert(track, to: slider) }
+            }
+            for child in view.subviews where !child.isHidden {
+                if let rect = trackRect(in: child) { return rect }
+            }
+            return nil
         }
     }
 
@@ -34,28 +49,38 @@ private struct SystemVolume: UIViewRepresentable {
 struct VolumeRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "speaker.fill").accessibilityHidden(true)
+            speaker("speaker.fill", width: 10)
             SystemVolume().frame(height: 40)
-            Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
+            speaker("speaker.wave.3.fill", width: 20)
         }
-        .font(.system(size: 14, weight: .medium))
         .foregroundStyle(.white.opacity(0.72))
+    }
+
+    private func speaker(_ symbol: String, width: CGFloat) -> some View {
+        Image(systemName: symbol)
+            .resizable().scaledToFit()
+            .frame(width: width, height: 14)
+            .frame(height: 40, alignment: .center)
+            .accessibilityHidden(true)
     }
 }
 
 private struct AudioDestination {
-    let name: String
+    let name: String?
     let symbol: String
+    static let local = Self(name: nil, symbol: "airplayaudio")
 
     @MainActor static func current() -> Self {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        let local = UIDevice.current.userInterfaceIdiom == .pad
-            ? Self(name: "iPad", symbol: "ipad") : Self(name: "iPhone", symbol: "iphone")
         guard let port = outputs.first else { return local }
         if outputs.count > 1 {
             return Self(name: outputs.map(\.portName).joined(separator: "、"), symbol: "hifispeaker.2.fill")
         }
-        let title = port.portName
+        return destination(type: port.portType, name: port.portName)
+    }
+
+    static func destination(type: AVAudioSession.Port, name title: String) -> Self {
+        if type == .builtInSpeaker || type == .builtInReceiver { return local }
         let key = title.lowercased().replacingOccurrences(of: " ", with: "")
         let symbol: String
         if key.contains("airpodsmax") { symbol = "airpodsmax" }
@@ -65,8 +90,7 @@ private struct AudioDestination {
         else if key.contains("homepod") { symbol = "homepod.fill" }
         else if key.contains("appletv") { symbol = "appletv.fill" }
         else {
-            switch port.portType {
-            case .builtInSpeaker, .builtInReceiver: return local
+            switch type {
             case .carAudio: symbol = "car.fill"
             case .airPlay: symbol = "airplayaudio"
             case .HDMI: symbol = "tv.fill"
@@ -113,18 +137,24 @@ struct OutputButton: View {
     @State private var route = AudioDestination.current()
 
     var body: some View {
-        RoutePicker(label: "正在播放设备，" + route.name, presenting: $presenting)
-            .frame(maxWidth: .infinity).frame(height: 52)
+        RoutePicker(label: "正在播放设备，" + (route.name ?? "内置扬声器"), presenting: $presenting)
+            .frame(maxWidth: .infinity).frame(height: 44)
             .overlay {
-                VStack(spacing: 4) {
-                    Image(systemName: route.symbol)
-                        .font(.system(size: 22, weight: .medium))
-                        .frame(height: 26)
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(route.name).font(.caption.weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.78)
-                        .truncationMode(.middle)
-                }.allowsHitTesting(false).accessibilityHidden(true)
+                Image(systemName: route.symbol)
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .contentTransition(.symbolEffect(.replace))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            // The caption is outside the icon's layout so changing routes never
+            // moves the three buttons relative to each other.
+            .overlay(alignment: .top) {
+                if let name = route.name {
+                    Text(name).font(.caption.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.78).truncationMode(.middle)
+                        .offset(y: 38)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
                 .receive(on: RunLoop.main)) { _ in route = .current() }
