@@ -16,6 +16,8 @@ struct Library: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
+                accountRow.padding(.top, 6)
+                if let notice = account.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 let columns = typeSize.isAccessibilitySize ? 1 : 3
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)) {
                     NavigationLink { LikedMusic() } label: {
@@ -26,13 +28,10 @@ struct Library: View {
                     collection("收藏歌单", created: false, icon: "bookmark.fill", color: .orange)
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 6)
 
-                accountRow
-                if let notice = account.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 Divider()
                 HStack {
-                    Text("最近喜欢").font(.title2.bold())
+                    Text("最近添加").font(.title2.bold())
                     if account.loadingLikes { ProgressView() }
                 }
                 if account.likesIncomplete {
@@ -40,9 +39,9 @@ struct Library: View {
                         .font(.subheadline)
                 }
                 if !likes.isEmpty {
-                    likedCovers(likes)
+                    recentAlbums(likes)
                 } else if !account.loadingLikes && !account.busy && !account.likesIncomplete {
-                    Text("点按歌曲旁的爱心，喜欢的歌曲会显示在这里。")
+                    Text("点按歌曲旁的爱心，喜欢的歌曲所在的专辑会显示在这里。")
                         .foregroundStyle(.secondary)
                 }
                 if account.profile == nil && !player.history.isEmpty {
@@ -107,17 +106,52 @@ struct Library: View {
         }.font(.title3)
     }
 
-    private func likedCovers(_ songs: [Song]) -> some View {
+    private func recentAlbums(_ songs: [Song]) -> some View {
         LazyVGrid(columns: albumColumns, spacing: 20) {
-            ForEach(songs) { song in
-                Button { player.play(song, in: songs) } label: {
+            ForEach(AlbumPreview.recent(from: songs)) { item in
+                NavigationLink { AlbumPage(source: item.song) } label: {
                     VStack(alignment: .leading, spacing: 3) {
-                        Artwork(url: song.art, radius: 12, pixels: 600)
-                            .aspectRatio(1, contentMode: .fit).padding(.bottom, 4)
-                        Text(song.name).font(.body).lineLimit(1)
-                        Text(song.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Artwork(url: item.song.art, radius: 12, pixels: 600)
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
+                            .padding(.bottom, 4)
+                        Text(item.title).font(.body).lineLimit(1)
+                        Text(item.song.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }.buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+private struct AlbumPage: View {
+    @Environment(Player.self) private var player
+    let source: Song
+    @State private var album: MusicAlbum?
+    @State private var failure: String?
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
+            if let album {
+                TrackList(songs: album.songs, album: album)
+            } else if let failure {
+                RetryPanel(message: failure) { retry += 1 }
+            } else {
+                ProgressView("正在加载专辑")
+            }
+        }
+        .navigationTitle("专辑")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(player.sourceKey)|\(source.id)|\(retry)") {
+            failure = nil
+            album = nil
+            do {
+                let result = try await player.catalog.album(for: source)
+                try Task.checkCancellation()
+                album = result
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
             }
         }
     }
@@ -137,6 +171,7 @@ private struct LibraryTile: View {
                 .overlay {
                     if let art {
                         Artwork(url: art, radius: 12, pixels: 480)
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
                             .overlay(alignment: .bottomLeading) {
                                 Image(systemName: icon).font(.footnote.bold()).foregroundStyle(.white)
                                     .frame(width: 28, height: 28)

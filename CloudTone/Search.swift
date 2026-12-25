@@ -36,6 +36,8 @@ private struct BrowseCategory: Identifiable {
 struct Search: View {
     @Environment(Player.self) private var player
     @FocusState private var editing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var searchGlass
     @State private var input: String
     @State private var results: [Song]?
     @State private var failure: String?
@@ -73,7 +75,7 @@ struct Search: View {
                     RetryPanel(message: failure) { retry += 1 }
                 } else if let results {
                     if results.isEmpty { ContentUnavailableView.search(text: term) }
-                    else { TrackList(songs: results, showsControls: false) }
+                    else { TrackList(songs: results, showsSort: false) }
                 } else { ProgressView("正在搜索") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,25 +98,45 @@ struct Search: View {
     }
 
     private var searchBox: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("歌曲、歌手或专辑", text: $input)
-                    .focused($editing).submitLabel(.search).autocorrectionDisabled()
-                    .onSubmit { editing = false }
-                if !input.isEmpty {
-                    Button { input = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .frame(width: 30, height: 40)
-                    }.accessibilityLabel("清除搜索")
+        let active = editing || !input.isEmpty
+        return GlassEffectContainer(spacing: 16) {
+            HStack(spacing: 10) {
+                HStack(spacing: 9) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(editing ? Color.pink : Color.secondary)
+                        .accessibilityHidden(true)
+                    TextField("歌曲、歌手或专辑", text: $input)
+                        .focused($editing).submitLabel(.search).autocorrectionDisabled()
+                        .onSubmit { editing = false }
+                    if !input.isEmpty {
+                        Button { input = ""; editing = true } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 32, height: 44)
+                        }.accessibilityLabel("清除搜索")
+                    }
+                }
+                .padding(.leading, 16).padding(.trailing, input.isEmpty ? 16 : 8)
+                .frame(minHeight: 48)
+                .contentShape(Capsule())
+                .onTapGesture { editing = true }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("field", in: searchGlass)
+
+                if active {
+                    Button { editing = false; input = "" } label: {
+                        Image(systemName: "xmark").font(.body.weight(.semibold))
+                            .foregroundStyle(.primary).frame(width: 48, height: 48)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消搜索")
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .glassEffectID("cancel", in: searchGlass)
+                    .glassEffectTransition(.matchedGeometry)
                 }
             }
-            .padding(.horizontal, 14).frame(minHeight: 46)
-            .background(Color(.secondarySystemFill), in: Capsule())
-            if editing || !term.isEmpty {
-                Button("取消") { input = ""; editing = false }.transition(.opacity)
-            }
-        }.padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 10)
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.34), value: active)
+        .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 10)
     }
 
     private func loadPopular() async {

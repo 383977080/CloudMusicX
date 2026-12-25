@@ -28,6 +28,7 @@ struct Song: Identifiable, Codable, Hashable, Sendable {
     let seconds: Double
     // Optional so queues saved by 1.2 still decode.
     var artistID: Int? = nil
+    var albumID: Int? = nil
 }
 
 struct Performer: Identifiable, Hashable, Sendable {
@@ -200,6 +201,14 @@ struct Catalog: Sendable {
         let songs: [Track]?
         let artists: [Track.Artist]?
         let hotSongs: [Track]?
+        let album: AlbumInfo?
+        struct AlbumInfo: Decodable {
+            let id: Int?
+            let name, picUrl: String?
+            let artist: Track.Artist?
+            let artists: [Track.Artist]?
+            let songs: [Track]?
+        }
         let data: [Stream]?
         let lrc: Lyrics?
         struct Collection: Decodable {
@@ -244,13 +253,17 @@ struct Catalog: Sendable {
                 return Performer(id: id, name: name, image: art ?? fallback)
             }
         }
-        struct Album: Decodable { let name, picUrl: String? }
+        struct Album: Decodable {
+            let id: Int?
+            let name, picUrl: String?
+        }
         var song: Song {
             let record = al ?? album
             let credits = (ar ?? artists ?? []).compactMap(\.name).joined(separator: " / ")
             return Song(id: id, name: name, artist: credits.isEmpty ? "未知歌手" : credits,
                         album: record?.name ?? "", art: Catalog.secureURL(record?.picUrl),
-                        seconds: (dt ?? duration ?? 0) / 1000, artistID: (ar ?? artists)?.first?.id)
+                        seconds: (dt ?? duration ?? 0) / 1000, artistID: (ar ?? artists)?.first?.id,
+                        albumID: record?.id.flatMap { $0 > 0 ? $0 : nil })
         }
     }
 }
@@ -411,26 +424,83 @@ enum TrackOrder: String, CaseIterable {
     case album = "专辑"
     case length = "时长"
 
-    func apply(to songs: [Song], query: String = "", added: [Int: Int64] = [:]) -> [Song] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = term.isEmpty ? songs : songs.filter {
-            $0.name.localizedStandardContains(term) || $0.artist.localizedStandardContains(term)
-                || $0.album.localizedStandardContains(term)
-        }
+    func apply(to songs: [Song], added: [Int: Int64] = [:]) -> [Song] {
         // Swift's stable sort preserves playlist order for equal or missing dates.
         switch self {
-        case .original: return matches
+        case .original: return songs
         case .newest, .oldest:
-            if added.isEmpty { return self == .newest ? matches : Array(matches.reversed()) }
-            return matches.sorted { lhs, rhs in
+            if added.isEmpty { return self == .newest ? songs : Array(songs.reversed()) }
+            return songs.sorted { lhs, rhs in
                 guard let left = added[lhs.id] else { return false }
                 guard let right = added[rhs.id] else { return true }
                 return self == .newest ? left > right : left < right
             }
-        case .title: return matches.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .artist: return matches.sorted { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
-        case .album: return matches.sorted { $0.album.localizedStandardCompare($1.album) == .orderedAscending }
-        case .length: return matches.sorted { $0.seconds < $1.seconds }
+        case .title: return songs.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .artist: return songs.sorted { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
+        case .album: return songs.sorted { $0.album.localizedStandardCompare($1.album) == .orderedAscending }
+        case .length: return songs.sorted { $0.seconds < $1.seconds }
         }
+    }
+}
+
+struct AlbumPreview: Identifiable, Sendable {
+    enum Key: Hashable, Sendable {
+        case album(Int)
+        case legacy(String, String)
+        case song(Int)
+    }
+    let id: Key
+    let song: Song
+    var title: String { song.album.isEmpty ? "未知专辑" : song.album }
+
+    // The likes are already newest first. The first occurrence dates each album.
+    static func recent(from likes: [Song]) -> [AlbumPreview] {
+        var seen = Set<Key>()
+        return likes.compactMap { song in
+            let key: Key
+            if let id = song.albumID, id > 0 {
+                key = .album(id)
+            } else if !song.album.isEmpty {
+                key = .legacy(song.album, song.art?.path ?? song.artist)
+            } else {
+                key = .song(song.id)
+            }
+            guard seen.insert(key).inserted else { return nil }
+            return AlbumPreview(id: key, song: song)
+        }
+    }
+}
+
+struct MusicAlbum: Sendable {
+    let title: String
+    let artist: String
+    let art: URL?
+    let songs: [Song]
+
+    init(response: Catalog.Response, id: Int, source: Song) throws {
+        let info = response.album
+        guard info?.id == nil || info?.id == id else { throw CatalogError.invalidResponse }
+        let tracks = response.songs ?? info?.songs ?? []
+        guard !tracks.isEmpty else { throw CatalogError.invalidResponse }
+        title = info?.name ?? tracks.first?.song.album ?? source.album
+        let artists = (info?.artists ?? []).compactMap(\.name).joined(separator: " / ")
+        artist = artists.isEmpty ? (info?.artist?.name ?? source.artist) : artists
+        art = Catalog.secureURL(info?.picUrl) ?? source.art ?? tracks.first?.song.art
+        songs = tracks.map(\.song)
+    }
+}
+
+extension Catalog {
+    func album(for song: Song) async throws -> MusicAlbum {
+        // 1.4 and earlier persisted song titles and artwork without album IDs.
+        var id = song.albumID
+        if id == nil {
+            let ids = direct ? "[\(song.id)]" : String(song.id)
+            let details = try await get("song/detail", ["ids": ids])
+            id = details.songs?.first(where: { $0.id == song.id })?.song.albumID
+        }
+        guard let id, id > 0 else { throw CatalogError.invalidResponse }
+        let response = try await get(direct ? "v1/album/\(id)" : "album", direct ? [:] : ["id": String(id)])
+        return try MusicAlbum(response: response, id: id, source: song)
     }
 }

@@ -20,7 +20,7 @@ struct CloudToneApp: App {
                     NavigationStack { Search() }
                 }
             }
-            .tabBarMinimizeBehavior(.never)
+            .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
                     MiniPlayer(song: song) { expanded = true }
@@ -145,65 +145,56 @@ struct TrackList: View {
     @Environment(Player.self) private var player
     let songs: [Song]
     var cover: Playlist? = nil
+    var album: MusicAlbum? = nil
     var added: [Int: Int64] = [:]
     var newestFirst = false
-    var showsControls = true
-    @State private var query = ""
+    var showsSort = true
     @State private var order: TrackOrder = .original
 
-    private var controls: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("筛选歌曲、歌手或专辑", text: $query)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .submitLabel(.done)
-                if !query.isEmpty {
-                    Button("清除", systemImage: "xmark.circle.fill") { query = "" }
-                        .labelStyle(.iconOnly).foregroundStyle(.secondary)
+    private var initialOrder: String {
+        if newestFirst { return "最近添加" }
+        return album == nil ? "歌单顺序" : "专辑顺序"
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("排序方式", selection: $order) {
+                ForEach(TrackOrder.allCases, id: \.self) { mode in
+                    if mode == .original {
+                        Text(initialOrder).tag(mode)
+                    } else if mode == .newest || mode == .oldest {
+                        if newestFirst ? (mode == .oldest) : !added.isEmpty {
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    } else { Text(mode.rawValue).tag(mode) }
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 44)
-            .background(.quaternary, in: .rect(cornerRadius: 12))
-            Menu {
-                Picker("排序方式", selection: $order) {
-                    ForEach(TrackOrder.allCases, id: \.self) { mode in
-                        if mode == .original {
-                            Text(newestFirst ? "最近添加" : mode.rawValue).tag(mode)
-                        } else if mode == .newest || mode == .oldest {
-                            if newestFirst ? (mode == .oldest) : !added.isEmpty {
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        } else { Text(mode.rawValue).tag(mode) }
-                    }
-                }
-            } label: {
-                Image(systemName: "arrow.up.arrow.down.circle" + (order == .original ? "" : ".fill"))
-                    .font(.title2).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("排序方式")
-            .accessibilityValue(newestFirst && order == .original ? "最近添加" : order.rawValue)
+        } label: {
+            Label("排序", systemImage: "arrow.up.arrow.down")
+                .foregroundStyle(order == .original ? Color.primary : Color.pink)
         }
-        .padding(.top, 12)
+        .accessibilityLabel("排序方式")
+        .accessibilityValue(order == .original ? initialOrder : order.rawValue)
     }
 
     var body: some View {
-        let visible = order.apply(to: songs, query: query, added: added)
+        let visible = order.apply(to: songs, added: added)
         ScrollView {
             LazyVStack(spacing: 0) {
-                if let cover {
-                    Artwork(url: cover.art, radius: 16, pixels: 800)
+                if let title = album?.title ?? cover?.name {
+                    Artwork(url: album?.art ?? cover?.art, radius: 16, pixels: 800)
                         .aspectRatio(1, contentMode: .fit).frame(maxWidth: 245)
                         .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
                         .padding(.vertical, 22)
-                    Text(cover.name).font(.title2.bold()).multilineTextAlignment(.center)
-                    Text("可见曲目 · \(visible.count) 首").foregroundStyle(.secondary).font(.subheadline).padding(5)
+                    Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+                    if let album {
+                        Text(album.artist).font(.headline).foregroundStyle(.pink)
+                            .multilineTextAlignment(.center).padding(.top, 3)
+                    }
+                    Text("共 \(visible.count) 首").foregroundStyle(.secondary).font(.subheadline).padding(5)
                 }
-                if showsControls { controls }
                 if visible.isEmpty {
-                    if query.isEmpty {
-                        ContentUnavailableView("暂无歌曲", systemImage: "music.note.list")
-                    } else { ContentUnavailableView.search(text: query) }
+                    ContentUnavailableView("暂无歌曲", systemImage: "music.note.list")
                 }
                 if let first = visible.first {
                     HStack {
@@ -224,6 +215,10 @@ struct TrackList: View {
                 }
             }.padding(.horizontal, 20)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            if showsSort {
+                ToolbarItem(placement: .topBarTrailing) { sortMenu }
+            }
+        }
     }
 }
