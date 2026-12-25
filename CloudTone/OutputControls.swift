@@ -3,54 +3,57 @@ import AVKit
 import MediaPlayer
 import Combine
 
-// Align the track in the volume row's coordinate space after UIKit lays out
-// the control. Track bounds can differ from the thumb and the outer view.
+// MPVolumeView keeps native dragging, accessibility and output routing. Its
+// track's vertical inset varies by device, so draw the level on our own axis.
 private struct SystemVolume: UIViewRepresentable {
-    final class Container: UIView {
-        let slider = MPVolumeView(frame: .zero)
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            slider.showsRouteButton = false
-            slider.tintColor = .white
-            addSubview(slider)
-        }
-        required init?(coder: NSCoder) { return nil }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard !bounds.isEmpty else { return }
-            slider.frame = bounds
-            slider.layoutIfNeeded()
-
-            let track = trackRect(in: slider) ?? slider.volumeSliderRect(forBounds: slider.bounds)
-            guard !track.isEmpty, track.midY.isFinite else { return }
-            slider.center.y += slider.bounds.midY - track.midY
-        }
-
-        // Only use public UISlider geometry. Some outputs have no adjustable
-        // slider, in which case MPVolumeView supplies its own layout rect.
-        private func trackRect(in view: UIView) -> CGRect? {
-            if let control = view as? UISlider, !control.isHidden {
-                let track = control.trackRect(forBounds: control.bounds)
-                if !track.isEmpty { return control.convert(track, to: slider) }
-            }
-            for child in view.subviews where !child.isHidden {
-                if let rect = trackRect(in: child) { return rect }
-            }
-            return nil
-        }
+    func makeUIView(context: Context) -> MPVolumeView {
+        let control = MPVolumeView(frame: .zero)
+        control.showsRouteButton = false
+        // Mask only the native drawing, keeping its controls interactive.
+        control.layer.mask = CALayer()
+        return control
     }
 
-    func makeUIView(context: Context) -> Container { Container(frame: .zero) }
-    func updateUIView(_ view: Container, context: Context) {}
+    func updateUIView(_ control: MPVolumeView, context: Context) {}
+}
+
+private struct VolumeTrack: View {
+    @State private var volume = AVAudioSession.sharedInstance().outputVolume
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let thumb = min(width, 30)
+            let level = min(1, max(0, CGFloat(volume)))
+            let travel = (width - thumb) * level
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.23)).frame(height: 6)
+                Capsule().fill(.white.opacity(0.82))
+                    .frame(width: travel + thumb / 2, height: 6)
+                Capsule().fill(.white)
+                    .frame(width: thumb, height: 19)
+                    .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                    .offset(x: travel)
+            }
+            .frame(width: width, height: geometry.size.height, alignment: .center)
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)
+            .receive(on: RunLoop.main)) { volume = $0 }
+    }
 }
 
 struct VolumeRow: View {
+    private let rowHeight: CGFloat = 40
+
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             speaker("speaker.fill", width: 10)
-            SystemVolume().frame(height: 40)
+            ZStack {
+                SystemVolume().frame(height: rowHeight).offset(y: 5)
+                VolumeTrack()
+            }.frame(height: rowHeight)
             speaker("speaker.wave.3.fill", width: 20)
         }
         .foregroundStyle(.white.opacity(0.72))
@@ -60,7 +63,7 @@ struct VolumeRow: View {
         Image(systemName: symbol)
             .resizable().scaledToFit()
             .frame(width: width, height: 14)
-            .frame(height: 40, alignment: .center)
+            .frame(height: rowHeight, alignment: .center)
             .accessibilityHidden(true)
     }
 }

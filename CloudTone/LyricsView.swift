@@ -38,7 +38,15 @@ private struct SyncedLyrics: View {
     let immersive: Bool
     @State private var active: Int?
     @State private var browsing = false
-    private let readingAnchor = UnitPoint(x: 0.5, y: 0.27)
+    private let lineSpacing: CGFloat = 23
+
+    private func anchor(in height: CGFloat) -> UnitPoint {
+        let line = UIFont.systemFont(ofSize: lyricsSize, weight: .bold).lineHeight
+        // scrollTo aligns the same fractional point of the row and viewport.
+        // Subtract one line plus the gap while staying below the top fade.
+        let shift = (line + lineSpacing) / max(1, height - line)
+        return UnitPoint(x: 0.5, y: max(0.105, 0.27 - shift))
+    }
 
     private func updateLine() {
         let current = Verse.current(in: lines, at: preview ?? player.lyricTime)
@@ -47,9 +55,10 @@ private struct SyncedLyrics: View {
 
     var body: some View {
         GeometryReader { area in
+            let readingAnchor = anchor(in: area.size.height)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 23) {
+                    LazyVStack(alignment: .leading, spacing: lineSpacing) {
                         ForEach(lines.indices, id: \.self) { index in
                             row(index).id(index)
                         }
@@ -70,9 +79,9 @@ private struct SyncedLyrics: View {
                     ], startPoint: .top, endPoint: .bottom)
                 }
                 .onChange(of: active, initial: true) {
-                    if !browsing { followLine(proxy) }
+                    if !browsing { followLine(proxy, anchor: readingAnchor) }
                 }
-                .onChange(of: immersive) { followLine(proxy) }
+                .onChange(of: immersive) { followLine(proxy, anchor: readingAnchor) }
                 .onChange(of: preview) { updateLine() }
                 .onChange(of: player.position, initial: true) { updateLine() }
                 .task(id: player.playing) {
@@ -87,9 +96,9 @@ private struct SyncedLyrics: View {
         }
     }
 
-    private func followLine(_ proxy: ScrollViewProxy) {
+    private func followLine(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.42)) {
-            proxy.scrollTo(active ?? 0, anchor: readingAnchor)
+            proxy.scrollTo(active ?? 0, anchor: anchor)
         }
     }
 
