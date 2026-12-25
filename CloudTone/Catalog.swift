@@ -17,6 +17,9 @@ struct Playlist: Identifiable, Decodable, Hashable, Sendable {
     let name: String
     let coverImgUrl: String?
     let trackCount: Int?
+    var userId: Int? = nil
+    var specialType: Int? = nil
+    var subscribed: Bool? = nil
     var art: URL? { Catalog.secureURL(coverImgUrl) }
 }
 
@@ -35,6 +38,7 @@ enum CatalogError: LocalizedError {
 
 struct Catalog: Sendable {
     let gateway: String
+    var session: URLSession = .shared
     private var direct: Bool { gateway.isEmpty }
 
     static func secureURL(_ raw: String?) -> URL? {
@@ -65,7 +69,7 @@ struct Catalog: Sendable {
     }
 
     private func get(_ path: String, _ query: [String: String]) async throws -> Response {
-        let (data, response) = try await URLSession.shared.data(for: request(path, query))
+        let (data, response) = try await session.data(for: request(path, query))
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw CatalogError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw CatalogError.service(http.statusCode) }
@@ -86,6 +90,19 @@ struct Catalog: Sendable {
         return lists
     }
 
+    func daily() async throws -> [Song] {
+        let path = direct ? "v3/discovery/recommend/songs" : "recommend/songs"
+        let (bytes, _) = try await session.data(for: request(path, [:]))
+        struct Reply: Decodable {
+            struct Payload: Decodable { let dailySongs: [Track]? }
+            let code: Int
+            let data: Payload?
+        }
+        let r = try JSONDecoder().decode(Reply.self, from: bytes)
+        guard r.code == 200 else { throw CatalogError.service(r.code) }
+        return (r.data?.dailySongs ?? []).map(\.song)
+    }
+
     func tracks(_ id: Int) async throws -> [Song] {
         let response = try await get(direct ? "v6/playlist/detail" : "playlist/detail",
                                      ["id": String(id), "n": "500"])
@@ -104,6 +121,10 @@ struct Catalog: Sendable {
         guard let details = try? await get("song/detail", ["ids": "[\(ids)]"]).songs else { return songs }
         let byID = Dictionary(details.map { ($0.id, $0.song) }, uniquingKeysWith: { first, _ in first })
         return songs.map { byID[$0.id] ?? $0 }
+    }
+
+    func artwork(_ id: Int) async throws -> URL? {
+        try await get("song/detail", ["ids":"[\(id)]"]).songs?.first?.song.art
     }
 
     func stream(_ id: Int) async throws -> URL {

@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import MediaPlayer
 import Observation
 
@@ -14,7 +15,23 @@ final class Player {
     private(set) var loading = false
     var errorMessage: String?
     var current: Song? { queue.current }
-    var catalog: Catalog { Catalog(gateway: gateway) }
+    let account = Account()
+    var catalog: Catalog { Catalog(gateway: gateway, session: gateway.isEmpty ? account.session : .shared) }
+    var sourceKey: String { gateway + "-" + String(account.profile?.userId ?? 0) }
+    @ObservationIgnored private lazy var media = MPNowPlayingSession(players: [audio])
+    @ObservationIgnored private var coverTask: Task<Void, Never>?
+    @ObservationIgnored private var cover: MPMediaItemArtwork?
+    @ObservationIgnored private let imageCache = NSCache<NSURL, UIImage>()
+    func signOut() {
+        account.logout()
+        stopItem()
+        queue = PlayQueue()
+        media.nowPlayingInfoCenter.nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func toggleShuffle() { queue.shuffle() }
+
 
     @ObservationIgnored private let audio = AVPlayer()
     @ObservationIgnored private var pending: Task<Void, Never>?
@@ -64,6 +81,7 @@ final class Player {
                 }
             }
         })
+        media.automaticallyPublishesNowPlayingInfo = false
         configureRemote()
     }
 
@@ -73,23 +91,31 @@ final class Player {
     }
 
     func configure(_ address: String) {
-        guard gateway != address, Catalog.validGateway(address) else { return }
+        guard account.profile == nil, gateway != address, Catalog.validGateway(address) else { return }
         gateway = address
         UserDefaults.standard.set(address, forKey: "gateway")
         stopItem()
         queue = PlayQueue()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        media.nowPlayingInfoCenter.nowPlayingInfo = nil
     }
 
-    func liked(_ song: Song) -> Bool { favorites.contains { $0.id == song.id } }
+    func liked(_ song: Song) -> Bool {
+        if account.profile != nil { return account.likedIDs?.contains(song.id) ?? false }
+        return favorites.contains { $0.id == song.id }
+    }
     func like(_ song: Song) {
+        if account.profile != nil {
+            Task { await account.toggleLike(song.id) }
+            return
+        }
         if liked(song) { favorites.removeAll { $0.id == song.id } }
         else { favorites.insert(song, at: 0) }
         UserDefaults.standard.set(try? JSONEncoder().encode(favorites), forKey: "favorites")
     }
 
     func play(_ song: Song, in songs: [Song]) {
-        queue.load(songs, startingAt: song)
+        if songs == queue.songs { queue.select(song) }
+        else { queue.load(songs, startingAt: song) }
         start()
     }
 
@@ -109,6 +135,8 @@ final class Player {
     private func stopItem() {
         generation += 1
         pending?.cancel()
+        coverTask?.cancel()
+        cover = nil
         observation = nil
         audio.pause()
         audio.replaceCurrentItem(with: nil)
@@ -127,7 +155,8 @@ final class Player {
         duration = song.seconds
         publish()
         let version = generation
-        pending = Task {
+        loadArtwork(song, version: version)
+        pending = Task { [self] in
             do {
                 let url = try await catalog.stream(song.id)
                 guard version == generation, !Task.isCancelled else { return }
@@ -158,7 +187,7 @@ final class Player {
     private func fail(_ message: String) {
         stopItem()
         errorMessage = message
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        media.nowPlayingInfoCenter.nowPlayingInfo = nil
     }
 
     func toggle() { playing || loading ? pause() : resume() }
@@ -178,6 +207,9 @@ final class Player {
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
             if ended { seek(0) }
+            media.becomeActiveIfPossible { [weak self] active in
+                Task { @MainActor in if active { self?.publish() } }
+            }
             audio.play()
             playing = true
             publish()
@@ -200,9 +232,35 @@ final class Player {
         if time.isFinite { position = max(0, time) }
     }
 
+    private func loadArtwork(_ song: Song, version: Int) {
+        coverTask = Task {
+            var source = song.art
+            if source == nil, gateway.isEmpty {
+                source = try? await catalog.artwork(song.id)
+            }
+            guard let url = source, version == generation else { return }
+            let image: UIImage
+            if let cached = imageCache.object(forKey: url as NSURL) { image = cached }
+            else {
+                let thumbnail = url.host?.hasSuffix(".music.126.net") == true && url.query == nil
+                    ? url.appending(queryItems: [.init(name: "param", value: "600y600")]) : url
+                guard let (data, _) = try? await URLSession.shared.data(from: thumbnail),
+                      let decoded = UIImage(data: data), version == generation else { return }
+                image = decoded
+                imageCache.countLimit = 12
+                imageCache.setObject(image, forKey: url as NSURL)
+            }
+            cover = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            publish()
+        }
+    }
+
     private func publish() {
         guard let song = current else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        var info: [String: Any] = [
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: queue.index,
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.songs.count,
             MPMediaItemPropertyTitle: song.name,
             MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyAlbumTitle: song.album,
@@ -210,10 +268,12 @@ final class Player {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0
         ]
+        if let cover { info[MPMediaItemPropertyArtwork] = cover }
+        media.nowPlayingInfoCenter.nowPlayingInfo = info
     }
 
     private func configureRemote() {
-        let commands = MPRemoteCommandCenter.shared()
+        let commands = media.remoteCommandCenter
         func register(_ command: MPRemoteCommand, _ action: @escaping @MainActor (Player) -> Void) {
             command.isEnabled = true
             command.addTarget { [weak self] _ in

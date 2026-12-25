@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import MediaPlayer
 
 struct MiniPlayer: View {
     @Environment(Player.self) private var player
@@ -41,46 +42,62 @@ private struct AirPlay: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+private struct Volume: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.showsRouteButton = false
+        view.tintColor = .white
+        return view
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
 struct NowPlaying: View {
     private enum Page { case cover, lyrics, queue }
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var page = Page.cover
     @State private var scrub: Double?
+    @Namespace private var artwork
 
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
                 let wide = geo.size.width > geo.size.height
-                let size = max(100, min(geo.size.width - 64, geo.size.height - 355, 490))
-                let layout = wide ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 16))
+                let size = max(104, min(geo.size.width - 64, geo.size.height - 398, 520))
+                let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: 20))
                 ScrollView {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 0) {
                         Button { dismiss() } label: {
-                            Image(systemName: "chevron.compact.down").font(.title.bold())
-                                .foregroundStyle(.white.opacity(0.65)).frame(width: 64, height: 36)
+                            Capsule().fill(.white.opacity(0.49)).frame(width: 44, height: 5)
+                                .frame(maxWidth: .infinity).frame(height: wide ? 22 : 36).contentShape(Rectangle())
                         }.accessibilityLabel("收起播放器")
+                        Spacer(minLength: 0)
                         layout {
-                            stage(song)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: wide ? max(210, geo.size.height - 75) : size)
-                            controls(song).frame(maxWidth: 520)
+                            VStack(spacing: 12) {
+                                if page != .cover { header(song, compact: true) }
+                                stage(song)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: wide ? max(180, geo.size.height - (page == .cover ? 52 : 116)) :
+                                            (page == .cover ? size : max(120, geo.size.height - 417)))
+                            }
+                            controls(song).frame(maxWidth: 540)
                         }
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, wide ? 24 : 30)
-                    .frame(minHeight: geo.size.height)
+                        Spacer(minLength: 6)
+                    }.padding(.horizontal, wide ? 24 : 32)
+                        .frame(minHeight: geo.size.height)
                 }.scrollBounceBehavior(.basedOnSize)
             }
             .background {
                 ZStack {
-                    Color.indigo
-                    Artwork(url: song.art, radius: 0, pixels: 200)
-                        .scaleEffect(1.6).blur(radius: 70).id(song.id)
-                        .animation(.easeInOut, value: song.id)
-                    LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.72)],
-                                   startPoint: .top, endPoint: .bottom)
-                }.ignoresSafeArea()
+                    Color(white: 0.18)
+                    Artwork(url: song.art, radius: 0, pixels: 240)
+                        .scaleEffect(1.45).blur(radius: 65).id(song.id)
+                        .transition(.opacity)
+                    LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }.ignoresSafeArea().animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
             }
             .preferredColorScheme(.dark)
             .tint(.white)
@@ -88,91 +105,158 @@ struct NowPlaying: View {
         }
     }
 
+    private func change(_ target: Page) {
+        withAnimation(reduced ? nil : .spring(duration: 0.46, bounce: 0.08)) {
+            page = target == page ? .cover : target
+        }
+    }
+
     @ViewBuilder private func stage(_ song: Song) -> some View {
         switch page {
         case .cover:
-            Artwork(url: song.art, radius: 16, pixels: 1000)
+            Artwork(url: song.art, radius: 13, pixels: 1000)
                 .aspectRatio(1, contentMode: .fit)
-                .shadow(color: .black.opacity(0.34), radius: 22, y: 14)
-                .scaleEffect(player.playing ? 1 : 0.86)
-                .animation(.spring(duration: 0.4), value: player.playing)
+                .shadow(color: .black.opacity(player.playing ? 0.38 : 0.16), radius: player.playing ? 22 : 9, y: 14)
+                .scaleEffect(player.playing || reduced ? 1 : 0.78)
+                .animation(reduced ? nil : .spring(response: 0.52, dampingFraction: 0.79), value: player.playing)
+                .matchedGeometryEffect(id: "art", in: artwork)
+                .gesture(DragGesture(minimumDistance: 28).onEnded { drag in
+                    let x = drag.translation.width, y = drag.translation.height
+                    if abs(x) > abs(y), abs(x) > 70 { player.step(x < 0 ? 1 : -1) }
+                    else if y > 90 { dismiss() }
+                })
         case .lyrics: LyricsView(song: song).id(song.id)
         case .queue:
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading) {
-                        Text("播放队列").font(.title.bold())
-                        ForEach(player.queue.songs) { item in
-                            SongRow(song: item, songs: player.queue.songs).id(item.id)
+            VStack {
+                HStack {
+                    Text("播放队列").font(.title2.bold())
+                    Spacer()
+                    Button { player.toggleShuffle() } label: {
+                        Image(systemName: "shuffle").frame(width: 44, height: 40)
+                            .background(.white.opacity(player.queue.shuffled ? 0.26 : 0.06), in: .rect(cornerRadius: 10))
+                    }.accessibilityLabel(player.queue.shuffled ? "关闭随机播放" : "随机播放")
+                    Button { player.cycleMode() } label: {
+                        Image(systemName: player.queue.mode == .repeatOne ? "repeat.1" : "repeat")
+                            .frame(width: 44, height: 40)
+                            .background(.white.opacity(player.queue.mode == .sequential ? 0.06 : 0.26), in: .rect(cornerRadius: 10))
+                    }.accessibilityLabel(player.queue.mode.label)
+                }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading) {
+                            ForEach(player.queue.songs) { item in
+                                SongRow(song: item, songs: player.queue.songs).id(item.id)
+                            }
                         }
-                    }
-                }.onAppear { proxy.scrollTo(song.id, anchor: .center) }
+                    }.onChange(of: song.id, initial: true) { proxy.scrollTo(song.id, anchor: .center) }
+                }
             }
         }
     }
 
-    private func controls(_ song: Song) -> some View {
-        VStack(spacing: 18) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(song.name).font(.title2.bold())
-                    Text(song.artist).font(.title3).foregroundStyle(.secondary)
-                }.lineLimit(1)
-                Spacer()
-                Button { player.like(song) } label: {
-                    Image(systemName: player.liked(song) ? "heart.fill" : "heart").font(.title3)
-                        .frame(width: 44, height: 44).background(.white.opacity(0.16), in: Circle())
-                }.accessibilityLabel(player.liked(song) ? "取消收藏" : "收藏")
+    private func header(_ song: Song, compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            if compact {
+                Button { change(.cover) } label: {
+                    Artwork(url: song.art, radius: 7, pixels: 400)
+                        .matchedGeometryEffect(id: "art", in: artwork).frame(width: 48, height: 48)
+                }.accessibilityLabel("返回封面")
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.name).font(compact ? .headline : .title2.bold())
+                Text(song.artist).font(compact ? .subheadline : .title3).foregroundStyle(.white.opacity(0.68))
+            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Button { player.like(song) } label: {
+                Image(systemName: player.liked(song) ? "star.fill" : "star")
+                    .symbolEffect(.bounce, value: player.liked(song))
+                    .frame(width: 36, height: 36).background(.white.opacity(0.16), in: Circle())
+            }.accessibilityLabel(player.liked(song) ? "取消喜欢" : "喜欢")
+            Menu {
+                Button(player.liked(song) ? "取消喜欢" : "喜欢", systemImage: "star") { player.like(song) }
+                Button(player.queue.shuffled ? "关闭随机播放" : "随机播放", systemImage:"shuffle") { player.toggleShuffle() }
+                Button(player.queue.mode.label, systemImage: "repeat") { player.cycleMode() }
+                Button("搜索歌手", systemImage: "magnifyingglass") { artist = song.artist }
+                ShareLink(item: URL(string:"https://music.163.com/song?id=\(song.id)")!) { Label("分享歌曲", systemImage:"square.and.arrow.up") }
+            } label: {
+                Image(systemName: "ellipsis").fontWeight(.bold).frame(width: 36,height: 36)
+                    .background(.white.opacity(0.16), in: Circle())
+            }.accessibilityLabel("更多")
+        }
+        .sheet(isPresented: Binding(get: { artist != nil }, set: { if !$0 { artist = nil } })) {
+            NavigationStack { Search(input: artist ?? "") }
+        }
+    }
+    @State private var artist: String?
+
+    private func controls(_ song: Song) -> some View {
+        VStack(spacing: 12) {
+            if page == .cover { header(song, compact: false) }
             timeline
             HStack {
                 Spacer()
-                Button { player.step(-1) } label: { Image(systemName: "backward.fill") }.accessibilityLabel("上一首")
+                Button { player.step(-1) } label: { Image(systemName:"backward.fill").frame(width: 56, height: 60) }
+                    .accessibilityLabel("上一首")
                 Spacer()
                 Button { player.toggle() } label: {
                     Group {
                         if player.loading { ProgressView().controlSize(.large) }
-                        else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 46)) }
-                    }.frame(width: 64, height: 60)
+                        else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 46))
+                                .contentTransition(.symbolEffect(.replace)) }
+                    }.frame(width: 66, height: 64)
                 }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
                 Spacer()
-                Button { player.step(1) } label: { Image(systemName: "forward.fill") }.accessibilityLabel("下一首")
+                Button { player.step(1) } label: { Image(systemName:"forward.fill").frame(width: 56, height: 60) }
+                    .accessibilityLabel("下一首")
                 Spacer()
-            }.font(.title)
+            }.font(.title).padding(.vertical, 5)
+            HStack(spacing: 12) {
+                Image(systemName:"speaker.fill")
+                Volume().frame(height: 32)
+                Image(systemName:"speaker.wave.3.fill")
+            }.font(.footnote).foregroundStyle(.white.opacity(0.72))
             HStack {
-                pageButton(.lyrics, "quote.bubble", "歌词")
                 Spacer()
-                Button { player.cycleMode() } label: {
-                    Image(systemName: player.queue.mode.icon).frame(width: 44, height: 44)
-                        .background(player.queue.mode == .sequential ? .white.opacity(0) : .white.opacity(0.2), in: Circle())
-                }.accessibilityLabel(player.queue.mode.label)
+                pageButton(.lyrics, "quote.bubble", "歌词")
                 Spacer()
                 AirPlay().frame(width: 44, height: 44)
                 Spacer()
                 pageButton(.queue, "list.bullet", "播放队列")
+                Spacer()
             }.font(.title3)
         }
     }
 
-    private func pageButton(_ target: Page, _ icon: String, _ label: String) -> some View {
-        Button { withAnimation { page = page == target ? .cover : target } } label: {
+    private func pageButton(_ target: Page, _ icon: String, _ title: String) -> some View {
+        Button { change(target) } label: {
             Image(systemName: icon).frame(width: 44, height: 44)
-                .background(.white.opacity(page == target ? 0.2 : 0), in: Circle())
-        }.accessibilityLabel(label)
+                .background(.white.opacity(page == target ? 0.22 : 0), in: .rect(cornerRadius: 12))
+        }.accessibilityLabel(title)
     }
 
     private var timeline: some View {
         let total = max(1, player.duration)
         let value = min(scrub ?? player.position, total)
         return VStack(spacing: 0) {
-            Slider(value: Binding(get: { value }, set: { scrub = $0 }), in: 0...total) { editing in
-                if !editing, let time = scrub { player.seek(time); scrub = nil }
-            }.disabled(player.loading || player.duration <= 0).accessibilityLabel("播放进度")
+            GeometryReader { bar in
+                let width = max(1, bar.size.width)
+                Capsule().fill(.white.opacity(0.24))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(.white.opacity(scrub == nil ? 0.72 : 1)).frame(width: width * value / total)
+                    }.frame(height: scrub == nil ? 6 : 12)
+                    .animation(.snappy(duration: 0.2), value: scrub == nil)
+                    .frame(height: 30).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                        scrub = min(1, max(0, drag.location.x / width)) * total
+                    }.onEnded { _ in if let scrub { player.seek(scrub) }; scrub = nil })
+            }.frame(height: 30)
+                .accessibilityElement().accessibilityLabel("播放进度").accessibilityValue(stamp(value))
+                .accessibilityAdjustableAction { player.seek(value + ($0 == .increment ? 10 : -10)) }
+                .disabled(player.loading || player.duration <= 0)
             HStack {
                 Text(stamp(value))
                 Spacer()
                 Text("−" + stamp(player.duration - value))
-            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.68))
         }
     }
 

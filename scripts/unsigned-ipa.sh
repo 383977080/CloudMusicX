@@ -39,7 +39,7 @@ exe=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
 test -x "$app/$exe"
 test -s "$app/Assets.car"
 test ! -e "$app/embedded.mobileprovision"
-xcrun lipo -verify_arch arm64 "$app/$exe"
+xcrun lipo "$app/$exe" -verify_arch arm64
 xcrun vtool -show-build "$app/$exe" | grep -E 'platform[[:space:]]+IOS[[:space:]]*$'
 if codesign -dv "$app" 2>/dev/null; then
     echo "Unexpected signature" >&2; exit 1

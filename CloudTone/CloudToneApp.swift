@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct CloudToneApp: App {
     @State private var player = Player()
+    @Namespace private var transition
     @State private var expanded = false
 
     var body: some Scene {
@@ -11,7 +12,7 @@ struct CloudToneApp: App {
                 Tab("发现", systemImage: "music.note.house.fill") {
                     NavigationStack { Discover() }
                 }
-                Tab("资料库", systemImage: "square.stack.fill") {
+                Tab("我的", systemImage: "person.crop.circle.fill") {
                     NavigationStack { Library() }
                 }
                 Tab(role: .search) {
@@ -22,13 +23,15 @@ struct CloudToneApp: App {
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
                     MiniPlayer(song: song) { expanded = true }
+                        .matchedTransitionSource(id: "playing", in: transition)
                 }
             }
             .tint(.pink)
-            .sheet(isPresented: $expanded) {
-                NowPlaying().playbackErrors()
+            .fullScreenCover(isPresented: $expanded) {
+                NowPlaying().playbackErrors().navigationTransition(.zoom(sourceID: "playing", in: transition))
             }
             .playbackErrors(active: !expanded)
+            .task { if player.gateway.isEmpty { await player.account.refresh() } }
             .environment(player)
         }
     }
@@ -39,7 +42,11 @@ private struct PlaybackErrors: ViewModifier {
     var active: Bool
 
     func body(content: Content) -> some View {
-        content.alert("无法播放", isPresented: Binding(
+        content.alert("喜欢列表", isPresented: Binding(
+            get: { active && player.account.likeError != nil },
+            set: { if !$0 { player.account.likeError = nil } }
+        )) { Button("好") {} } message: { Text(player.account.likeError ?? "") }
+        .alert("无法播放", isPresented: Binding(
             get: { active && player.errorMessage != nil },
             set: { if !$0 { player.errorMessage = nil } }
         )) {

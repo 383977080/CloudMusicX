@@ -41,6 +41,14 @@ struct CoreTests {
         queue.mode = .repeatOne
         precondition(queue.advance(1, automatic: true) && queue.current == first)
         precondition(queue.advance(-1, automatic: false) && queue.current == next)
+        let ordered = queue.songs
+        queue.shuffle()
+        precondition(queue.shuffled && queue.current == next && Set(queue.songs) == Set(ordered))
+        queue.select(first)
+        queue.shuffle()
+        precondition(!queue.shuffled && queue.songs == ordered && queue.current == first)
+        let item = try JSONDecoder().decode(Playlist.self, from: Data(#"{"id":1,"name":"Liked","specialType":5,"userId":42}"#.utf8))
+        precondition(item.userId == 42 && item.specialType == 5)
         print("PASS: metadata, URL handling, access restrictions, timed lyrics and queue")
         if CommandLine.arguments.count > 1 {
             for file in ["lists", "chart", "search", "details"] {

@@ -21,9 +21,26 @@ struct PlayQueue {
     var mode = Mode.sequential
     private(set) var songs: [Song] = []
     private(set) var index = 0
+    private var original: [Song]?
+    var shuffled: Bool { original != nil }
+    mutating func select(_ song: Song) {
+        if let next = songs.firstIndex(where: { $0.id == song.id }) { index = next }
+    }
+    mutating func shuffle() {
+        guard let song = current else { return }
+        if let order = original {
+            songs = order
+            original = nil
+        } else {
+            original = songs
+            songs = [song] + songs.filter { $0.id != song.id }.shuffled()
+        }
+        select(song)
+    }
     var current: Song? { songs.indices.contains(index) ? songs[index] : nil }
 
     mutating func load(_ list: [Song], startingAt song: Song) {
+        original = nil
         var ids = Set<Int>()
         songs = list.filter { ids.insert($0.id).inserted }
         if !ids.contains(song.id) { songs.insert(song, at: 0) }
