@@ -1,35 +1,78 @@
-name: CloudTone iOS 27 unsigned IPA
-on:
-  workflow_dispatch:
-  push:
-    branches: ['cloudtone-build', 'cloudtone-build-*']
-    paths:
-      - 'CloudTone/**'
-      - 'CloudTone.xcodeproj/**'
-      - 'Info.plist'
-      - 'scripts/**'
-      - '.github/workflows/unsigned-ipa.yml'
-
+name: Verify official sign-in page on iPhone
+on: push
 permissions:
   contents: read
-
 jobs:
-  build:
+  verify:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compile and check the unsigned device app
-        run: bash scripts/unsigned-ipa.sh
-      - name: Save IPA and SHA-256
-        uses: actions/upload-artifact@v4
-        with:
-          name: CloudTone-unsigned
-          path: |
-            build/CloudTone-unsigned.ipa
-            build/CloudTone-unsigned.ipa.sha256
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+      - name: Open the sign-in view using a clean simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available | grep 'iPhone' | head -15 || true
+          phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for k,ds in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS" in k for d in ds if "iPhone" in d["name"]))')
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import pathlib
+          file=pathlib.Path('CloudTone/CloudToneApp.swift')
+          s=file.read_text()
+          s=s[:s.index('            TabView {')]+'            ScanLogin()\n'+s[s.index('            .environment(player)'):]
+          file.write_text(s)
+          page = pathlib.Path('CloudTone/SignIn.swift')
+          src = page.read_text().replace('didFinish navigation: WKNavigation!) { failure.wrappedValue = nil }', """didFinish navigation: WKNavigation!) {
+                  failure.wrappedValue = nil
+                  let location = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("login-check")
+                  Task { @MainActor in
+                      for _ in 0..<24 {
+                          try? await Task.sleep(for: .seconds(3))
+                          let js = "[document.querySelectorAll('canvas').length,document.images.length,document.querySelectorAll('iframe').length,document.body.innerText.includes('扫码'),document.body.innerText.includes('登录'),document.body.innerText.includes('二维码'),document.querySelectorAll('img[src^=data]').length].join(',')"
+                          if let indicators = try? await webView.evaluateJavaScript(js) as? String {
+                              try? indicators.write(to: location, atomically: true, encoding: .utf8)
+                          }
+                      }
+                  }
+              }""")
+          page.write_text(src)
+          PY
+          xcodebuild build -project CloudTone.xcodeproj -scheme CloudTone -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/DD" \
+            IPHONEOS_DEPLOYMENT_TARGET=27.0 COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=NO -quiet
+      - name: Start iOS 27
+        run: |
+          phone="$PHONE"
+          trap 'xcrun simctl shutdown "$phone" || true' EXIT
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator/CloudTone.app"
+          xcrun simctl launch "$phone" com.example.CloudTone
+          cat > "$RUNNER_TEMP/verify.swift" <<'SWIFT'
+          import Vision
+          import Foundation
+          let source = URL(fileURLWithPath: CommandLine.arguments[1])
+          let request = VNDetectBarcodesRequest()
+          request.symbologies = [.qr]
+          let text = VNRecognizeTextRequest()
+          text.recognitionLanguages = ["zh-Hans", "en-US"]
+          try VNImageRequestHandler(url: source).perform([request, text])
+          let recognized = text.results?.compactMap { $0.topCandidates(1).first?.string }.joined() ?? ""
+          print("UI markers:", ["网易云","登录","扫码","加载失败","验证码","网络","行为验证","安全","二维码","访问","登录方式","手机","客户端","打开","检查账号","立即下载"].filter { recognized.contains($0) })
+          let official = request.results?.contains {
+              guard let value = $0.payloadStringValue, let url = URL(string: value) else { return false }
+              return url.host == "music.163.com" && url.path.contains("login")
+          } ?? false
+          print("QR count:", request.results?.count ?? 0, "NetEase login QR:", official)
+          exit(official ? 0 : 1)
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/verify.swift" -o "$RUNNER_TEMP/check"
+          for n in 1 2 3 4 5; do
+            sleep 10
+            cat "$(xcrun simctl get_app_container "$phone" com.example.CloudTone data)/Documents/login-check" || true
+            echo
+            xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/page.png"
+            if "$RUNNER_TEMP/check" "$RUNNER_TEMP/page.png"; then exit 0; fi
+          done
+          exit 1
