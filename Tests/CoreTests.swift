@@ -1,0 +1,55 @@
+import Foundation
+
+@main
+struct CoreTests {
+    static func main() throws {
+        let old = try Catalog.decode(Data(#"{"code":200,"result":{"songs":[{"id":1,"name":"A","artists":[{"name":"B"}],"album":{"name":"C","picUrl":"http://example.org/a"},"duration":20000}]}}"#.utf8))
+        let modern = try Catalog.decode(Data(#"{"code":200,"playlist":{"tracks":[{"id":2,"name":"X","ar":[{"name":"Y"},{"name":"Z"}],"al":{"name":"D"},"dt":12345}]}}"#.utf8))
+        let first = old.result!.songs![0].song
+        let next = modern.playlist!.tracks![0].song
+        precondition(first.seconds == 20 && first.album == "C" && first.artist == "B")
+        precondition(first.art?.scheme == "https" && next.artist == "Y / Z" && next.seconds == 12.345)
+        let catalog = Catalog(gateway: "")
+        let request = try catalog.request("search/get", ["s": "A+B & 星"])
+        precondition(request.url?.host == "music.163.com")
+        precondition(request.url!.absoluteString.contains("A%2BB%20%26%20"))
+        let service = Catalog(gateway: "https://example.org/v1")
+        let route = try service.request("cloudsearch", [:])
+        precondition(route.url?.path == "/v1/cloudsearch")
+        for invalid in ["https://", "https://user:pass@example.org", "file:///foo", "http://example.org", "https://example.org?token=a"] {
+            precondition(!Catalog.validGateway(invalid))
+        }
+        let ok = try Catalog.decode(Data(#"{"code":200,"data":[{"id":1,"code":200,"url":"https://example.org/a","freeTrialInfo":null}]}"#.utf8))
+        let stream = try ok.playableURL(for: 1)
+        precondition(stream.host == "example.org")
+        precondition((try? ok.playableURL(for: 2)) == nil)
+        for item in [#"{"id":1,"code":200,"url":null}"#, #"{"id":1,"code":200,"url":"https://example.org/a","freeTrialInfo":{"start":0}}"#, #"{"id":1,"code":403,"url":"https://example.org/a"}"#] {
+            let denied = try Catalog.decode(Data("{\"code\":200,\"data\":[\(item)]}".utf8))
+            precondition((try? denied.playableURL(for: 1)) == nil)
+        }
+        let lines = Verse.parse("[offset:100]\n[00:04.10][00:05.100]second\r\n[00:02.1]first\n[ar:name]\n[03:00.00]")
+        precondition(lines.map(\.text) == ["first", "second", "second"])
+        precondition(zip(lines.map(\.time), [2.0, 4.0, 5.0]).allSatisfy { abs($0 - $1) < 0.001 })
+        var queue = PlayQueue()
+        precondition(!queue.advance(1, automatic: true))
+        queue.load([first, first, next], startingAt: first)
+        precondition(queue.songs.count == 2)
+        precondition(queue.advance(1, automatic: true) && queue.current == next)
+        precondition(!queue.advance(1, automatic: true))
+        queue.mode = .repeatAll
+        precondition(queue.advance(1, automatic: true) && queue.current == first)
+        queue.mode = .repeatOne
+        precondition(queue.advance(1, automatic: true) && queue.current == first)
+        precondition(queue.advance(-1, automatic: false) && queue.current == next)
+        print("PASS: metadata, URL handling, access restrictions, timed lyrics and queue")
+        if CommandLine.arguments.count > 1 {
+            for file in ["lists", "chart", "search", "details"] {
+                let url = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(file + ".json")
+                let response = try Catalog.decode(Data(contentsOf: url))
+                let count = response.playlists?.count ?? response.playlist?.tracks?.count ?? response.result?.songs?.count ?? response.songs?.count ?? 0
+                precondition(count > 0)
+                print("PASS: \(file), \(count) records")
+            }
+        }
+    }
+}

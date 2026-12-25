@@ -1,0 +1,35 @@
+name: CloudTone unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: ['cloudtone-build', 'cloudtone-build-*']
+    paths:
+      - 'CloudTone/**'
+      - 'CloudTone.xcodeproj/**'
+      - 'Info.plist'
+      - 'scripts/**'
+      - '.github/workflows/unsigned-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and check the unsigned device app
+        run: bash scripts/unsigned-ipa.sh
+      - name: Save IPA and SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudTone-unsigned
+          path: |
+            build/CloudTone-unsigned.ipa
+            build/CloudTone-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
