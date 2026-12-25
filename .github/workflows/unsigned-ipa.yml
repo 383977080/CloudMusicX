@@ -1,35 +1,53 @@
-name: CloudTone iOS 27 unsigned IPA
+name: iPhone Air interaction checks
 on:
-  workflow_dispatch:
   push:
-    branches: ['cloudtone-build', 'cloudtone-build-*']
-    paths:
-      - 'CloudTone/**'
-      - 'CloudTone.xcodeproj/**'
-      - 'Info.plist'
-      - 'scripts/**'
-      - '.github/workflows/unsigned-ipa.yml'
-
+    branches: ['cloudtone-build-ui16*']
 permissions:
   contents: read
-
 jobs:
-  build:
+  ui:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compile and check the unsigned device app
-        run: bash scripts/unsigned-ipa.sh
-      - name: Save IPA and SHA-256
-        uses: actions/upload-artifact@v4
+      - name: Prepare the isolated UI test target with a silent timing sample
+        run: |
+          set -euo pipefail
+          plutil -convert xml1 -o project.xml CloudTone.xcodeproj/project.pbxproj
+          python3 Tests/configure_preview.py
+          phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for k,ds in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS-27" in k for d in ds if d["name"]=="iPhone Air"))')
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
+          xcodebuild build-for-testing -scheme LibraryChecks -project CloudTone.xcodeproj -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$phone" COMPILER_INDEX_STORE_ENABLE=NO -derivedDataPath "$RUNNER_TEMP/DD" -quiet
+      - name: Check the player and lyric controls on iPhone Air
+        run: |
+          set -euo pipefail
+          xcrun simctl bootstatus "$PHONE" -b
+          xcodebuild test-without-building -scheme LibraryChecks -project CloudTone.xcodeproj -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$PHONE" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/DD" \
+            -resultBundlePath "$RUNNER_TEMP/Test.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 850
+      - name: Export screenshots
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/Test.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Test.xcresult" --output-path "$RUNNER_TEMP/shots"
+            mkdir -p images
+            python3 - <<'PY'
+          import json, pathlib, os, shutil
+          folder=pathlib.Path(os.environ["RUNNER_TEMP"])/"shots"
+          for testcase in json.loads((folder/"manifest.json").read_text()):
+              for a in testcase["attachments"]:
+                  if a["suggestedHumanReadableName"].startswith("View-"):
+                      shutil.copyfile(folder/a["exportedFileName"], pathlib.Path("images")/pathlib.Path(a["suggestedHumanReadableName"]).name)
+          PY
+            cp "$RUNNER_TEMP/shots/manifest.json" images/
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: CloudTone-unsigned
-          path: |
-            build/CloudTone-unsigned.ipa
-            build/CloudTone-unsigned.ipa.sha256
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+          name: UI-Checks
+          path: images/
+          if-no-files-found: warn
+          retention-days: 2
