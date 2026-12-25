@@ -35,8 +35,10 @@ struct RecommendationCard: View {
                     }.frame(width: edge, height: proxy.size.height)
                 }
             }
-            .overlay(alignment: .bottomLeading) {
+            .overlay {
                 LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
+            }
+            .overlay(alignment: .bottomLeading) {
                 Text(kind.rawValue).font(.title.bold()).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.65).padding(18)
             }
@@ -52,9 +54,10 @@ struct RecommendationCard: View {
             VStack(spacing: 0) {
                 Text(date, format: .dateTime.weekday(.wide))
                     .font(.system(size: edge * 0.095, weight: .bold))
-                    .foregroundStyle(.pink).lineLimit(1)
-                Text(date, format: .dateTime.day())
+                    .foregroundStyle(.pink).lineLimit(1).minimumScaleFactor(0.65)
+                Text(verbatim: String(Calendar.current.component(.day, from: date)))
                     .font(.system(size: edge * 0.29, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(Color(white: 0.14))
             }
             .frame(width: edge * 0.55, height: edge * 0.55)

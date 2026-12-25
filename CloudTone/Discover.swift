@@ -125,7 +125,7 @@ struct Discover: View {
                         }
                         .buttonStyle(.plain)
                         .containerRelativeFrame(.horizontal) { width, _ in
-                            min(316, (width - 12) * 2 / 3)
+                            min(316, width * 0.68)
                         }
                         .disabled(kind != .daily && seed == nil && loading)
                     }
