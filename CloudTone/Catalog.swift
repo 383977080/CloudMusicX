@@ -26,7 +26,21 @@ struct Song: Identifiable, Codable, Hashable, Sendable {
     let album: String
     let art: URL?
     let seconds: Double
+    // Optional so queues saved by 1.2 still decode.
+    var artistID: Int? = nil
 }
+
+struct Performer: Identifiable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let image: URL?
+}
+
+struct Lineup: Sendable {
+    let artists: [Performer]
+    let fromSimilarTracks: Bool
+}
+
 
 struct Playlist: Identifiable, Decodable, Hashable, Sendable {
     let id: Int
@@ -161,6 +175,8 @@ struct Catalog: Sendable {
         let playlist: Collection?
         let result: Collection?
         let songs: [Track]?
+        let artists: [Track.Artist]?
+        let hotSongs: [Track]?
         let data: [Stream]?
         let lrc: Lyrics?
         struct Collection: Decodable { let tracks: [Track]?; let songs: [Track]? }
@@ -186,14 +202,24 @@ struct Catalog: Sendable {
         let ar, artists: [Artist]?
         let al, album: Album?
         let dt, duration: Double?
-        struct Artist: Decodable { let name: String? }
+        struct Artist: Decodable {
+            let id: Int?
+            let name, picUrl, img1v1Url: String?
+            func performer(fallback: URL? = nil) -> Performer? {
+                guard let id, id > 0, let name, !name.isEmpty else { return nil }
+                let art = [img1v1Url, picUrl].compactMap(Catalog.secureURL).first {
+                    !$0.path.contains("18686200114669622") && !$0.path.contains("5639395138885805")
+                }
+                return Performer(id: id, name: name, image: art ?? fallback)
+            }
+        }
         struct Album: Decodable { let name, picUrl: String? }
         var song: Song {
             let record = al ?? album
             let credits = (ar ?? artists ?? []).compactMap(\.name).joined(separator: " / ")
             return Song(id: id, name: name, artist: credits.isEmpty ? "未知歌手" : credits,
                         album: record?.name ?? "", art: Catalog.secureURL(record?.picUrl),
-                        seconds: (dt ?? duration ?? 0) / 1000)
+                        seconds: (dt ?? duration ?? 0) / 1000, artistID: (ar ?? artists)?.first?.id)
         }
     }
 }
@@ -219,5 +245,87 @@ struct Verse: Equatable, Sendable {
             if !text.isEmpty { lines += stamps.map { Verse(time: $0, text: text) } }
         }
         return lines.sorted { $0.time < $1.time }.map { Verse(time: max(0, $0.time - offset), text: $0.text) }
+    }
+}
+
+extension Catalog {
+    static func hotTerms(from data: Data) throws -> [String] {
+        struct Response: Decodable {
+            struct Entry: Decodable { let first, searchWord: String? }
+            struct Result: Decodable { let hots: [Entry]? }
+            struct Chart: Decodable { let itemList: [Entry]? }
+            let code: Int
+            let result: Result?
+            let data: Chart?
+        }
+        let payload = try JSONDecoder().decode(Response.self, from: data)
+        guard payload.code == 200 else { throw CatalogError.service(payload.code) }
+        let entries = payload.result?.hots ?? payload.data?.itemList ?? []
+        var seen = Set<String>()
+        return entries.compactMap { entry in
+            let value = (entry.first ?? entry.searchWord ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !value.isEmpty && seen.insert(value).inserted ? value : nil
+        }
+    }
+
+    func popularSearches() async throws -> [String] {
+        let endpoints: [(String, [String:String])] = direct
+            ? [("search/hot", ["type":"1111"]), ("search/chart/detail", ["id":"1"])]
+            : [("search/hot", [:])]
+        var lastError: Error = CatalogError.invalidResponse
+        for (path, query) in endpoints {
+            do {
+                let (bytes, _) = try await session.data(for: request(path, query))
+                try Task.checkCancellation()
+                let terms = try Self.hotTerms(from: bytes)
+                if !terms.isEmpty { return terms }
+            } catch { try Task.checkCancellation(); lastError = error }
+        }
+        throw lastError
+    }
+
+    private func neighbors(_ id: Int) async throws -> [Track] {
+        let response = try await get(direct ? "v1/discovery/simiSong" : "simi/song",
+                                     [direct ? "songid" : "id": String(id), "limit":"30", "offset":"0"])
+        var seen: Set<Int> = [id]
+        return (response.songs ?? []).filter { seen.insert($0.id).inserted }
+    }
+
+    func similar(to song: Song) async throws -> [Song] {
+        try await neighbors(song.id).map(\.song)
+    }
+
+    static func performers(in tracks: [Track], excluding seed: Song) -> [Performer] {
+        var seen = Set<Int>()
+        let credits = Set(seed.artist.components(separatedBy: " / "))
+        return tracks.flatMap { track in
+            (track.ar ?? track.artists ?? []).compactMap { $0.performer(fallback: track.song.art) }
+        }.filter { $0.id != seed.artistID && !credits.contains($0.name) && seen.insert($0.id).inserted }
+    }
+
+    func lineup(for song: Song) async throws -> Lineup {
+        var artist = song.artistID
+        if artist == nil {
+            let fields = direct ? ["ids":"[\(song.id)]"] : ["ids":String(song.id)]
+            artist = try? await get("song/detail", fields).songs?.first?.song.artistID
+        }
+        try Task.checkCancellation()
+        if let artist, artist > 0 {
+            let query = [direct ? "artistid" : "id": String(artist), "limit":"20", "offset":"0"]
+            if let found = try? await get(direct ? "discovery/simiArtist" : "simi/artist", query).artists {
+                var seen: Set<Int> = [artist]
+                let people = found.compactMap { $0.performer() }.filter { seen.insert($0.id).inserted }
+                if !people.isEmpty { return Lineup(artists: people, fromSimilarTracks: false) }
+            }
+        }
+        try Task.checkCancellation()
+        let tracks = try await neighbors(song.id)
+        return Lineup(artists: Self.performers(in: tracks, excluding: song), fromSimilarTracks: true)
+    }
+
+    func popularSongs(by artistID: Int) async throws -> [Song] {
+        let reply = try await get(direct ? "artist/\(artistID)" : "artists",
+                                  direct ? [:] : ["id":String(artistID)])
+        return (reply.hotSongs ?? []).map(\.song)
     }
 }

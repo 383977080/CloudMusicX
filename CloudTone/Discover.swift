@@ -107,57 +107,27 @@ struct Discover: View {
         Text(title).font(.title2.bold()).padding(.horizontal, 20)
     }
 
+    private var seed: Song? {
+        player.current ?? player.history.first ?? frequent.first ?? daily.first ?? chart.first
+    }
+
     private var dailySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            heading("每日推荐")
-            if loading { ProgressView().frame(maxWidth: .infinity, minHeight: 210) }
-            else if let song = daily.first {
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(daily.prefix(8)) { item in
-                            ZStack(alignment: .bottomLeading) {
-                                NavigationLink {
-                                    TrackList(songs: daily).navigationTitle("每日推荐")
-                                } label: {
-                                    Artwork(url: item.art, radius: 0, pixels: 1000)
-                                        .overlay(LinearGradient(colors: [.black.opacity(0.08), .clear, .black.opacity(0.85)],
-                                                                startPoint: .top, endPoint: .bottom))
-                                        .overlay(alignment: .topLeading) {
-                                            Text(date, format: .dateTime.month().day().weekday(.wide))
-                                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 13).padding(.vertical, 8)
-                                                .background(.black.opacity(0.36), in: Capsule()).padding(15)
-                                        }
-                                        .overlay(alignment: .bottomLeading) {
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(item.name).font(.title2.bold())
-                                                Text(item.artist).foregroundStyle(.white.opacity(0.8))
-                                            }.lineLimit(1).padding(18).padding(.trailing, 60)
-                                        }
-                                }.buttonStyle(.plain)
-                                Button { player.play(item, in: daily) } label: {
-                                    Image(systemName: "play.fill").font(.title3)
-                                        .frame(width: 46, height: 46).glassEffect(.regular.interactive(), in: Circle())
-                                }.accessibilityLabel("播放" + item.name)
-                                    .frame(maxWidth: .infinity, alignment: .trailing).padding(16)
-                            }.frame(height: 226).foregroundStyle(.white).clipShape(.rect(cornerRadius: 20))
-                                .containerRelativeFrame(.horizontal) { width, _ in min(width * 0.94, 470) }
-                        }
-                    }.scrollTargetLayout()
-                }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).contentMargins(.horizontal, 20)
-                HStack {
-                    Text("\(daily.count) 首 · 每日更新").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("播放全部", systemImage: "play.fill") { player.play(song, in: daily) }
-                }.font(.subheadline.weight(.medium)).padding(.horizontal, 20)
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(account.profile == nil ? "登录网易云音乐，获取今日推荐。" : "暂时无法获取今日推荐。")
-                        .foregroundStyle(.secondary)
-                    if account.profile == nil { Button("登录网易云音乐") { login = true }.buttonStyle(.borderedProminent) }
-                    else { Button("重试") { reload += 1 }.buttonStyle(.bordered) }
-                }.padding(.horizontal, 20)
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(RecommendationKind.allCases, id: \.self) { kind in
+                NavigationLink {
+                    RecommendationPage(kind: kind, seed: seed, initialDaily: daily)
+                } label: {
+                    RecommendationCard(kind: kind, date: date,
+                                       artwork: kind == .daily ? daily.first?.art : seed?.art)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .disabled(kind != .daily && seed == nil && loading)
             }
         }
+        .frame(maxWidth: 650)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20).padding(.top, 6)
     }
 
     private func card(_ list: Playlist) -> some View {

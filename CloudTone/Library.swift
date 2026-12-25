@@ -93,49 +93,6 @@ struct Library: View {
     }
 }
 
-struct Search: View {
-    @Environment(Player.self) private var player
-    @State private var input: String
-    init(input: String = "") { _input = State(initialValue: input) }
-    @State private var results: [Song]?
-    @State private var failure: String?
-    @State private var retry = 0
-    private var term: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        Group {
-            if term.isEmpty {
-                List {
-                    Section("按风格搜索") {
-                        ForEach(["华语流行", "独立摇滚", "爵士", "迷幻电子", "钢琴", "说唱"], id: \.self) { style in
-                            Button { input = style } label: { Label(style, systemImage: "magnifyingglass") }
-                        }
-                    }
-                }.listStyle(.plain)
-            } else if let failure {
-                RetryPanel(message: failure) { retry += 1 }
-            } else if let results {
-                if results.isEmpty { ContentUnavailableView.search(text: term) }
-                else { TrackList(songs: results) }
-            } else { ProgressView("正在搜索") }
-        }
-        .navigationTitle("搜索")
-        .searchable(text: $input, prompt: "歌曲、歌手或专辑")
-        .scrollDismissesKeyboard(.immediately)
-        .task(id: "\(player.gateway)|\(term)|\(retry)") {
-            results = nil
-            failure = nil
-            guard !term.isEmpty else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(350))
-                let songs = try await player.catalog.search(term)
-                try Task.checkCancellation()
-                results = songs
-            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
-        }
-    }
-}
-
 struct SettingsView: View {
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss

@@ -55,7 +55,30 @@ struct CoreTests {
         precondition(AudioQuality.allCases.map(\.rawValue) == [128000,192000,320000,999000])
         let item = try JSONDecoder().decode(Playlist.self, from: Data(#"{"id":1,"name":"Liked","specialType":5,"userId":42}"#.utf8))
         precondition(item.userId == 42 && item.specialType == 5)
+        let hot = try Catalog.hotTerms(from: Data(#"{"code":200,"result":{"hots":[{"first":" A "},{"first":"B"},{"first":"A"},{"first":""}]}}"#.utf8))
+        precondition(hot == ["A", "B"])
+        let related = try Catalog.decode(Data(#"{"code":200,"songs":[{"id":3,"name":"Demo","ar":[{"id":8,"name":"B"},{"id":9,"name":"C"}]},{"id":4,"name":"Demo 2","artists":[{"id":9,"name":"C"}]}]}"#.utf8))
+        let people = Catalog.performers(in: related.songs!, excluding: first)
+        precondition(people.map(\.id) == [9] && related.songs?.first?.song.artistID == 8)
+        let legacy = try JSONDecoder().decode(Song.self, from: Data(#"{"id":124,"name":"Title","artist":"Artist","album":"Album","seconds":200}"#.utf8))
+        precondition(legacy.artistID == nil)
+        print("PASS: trending, related artist deduplication and legacy songs")
         print("PASS: metadata, URL handling, access restrictions, timed lyrics and queue")
+        if CommandLine.arguments.count > 2 {
+            func fixture(_ name: String) throws -> Data {
+                try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent(name + ".json"))
+            }
+            for name in ["hot", "chart"] {
+                let items = try Catalog.hotTerms(from: fixture(name))
+                precondition(!items.isEmpty)
+                print("PASS: \(items.count) search terms from \(name)")
+            }
+            let neighbors = try Catalog.decode(fixture("song")).songs!
+            let artists = Catalog.performers(in: neighbors, excluding: first)
+            let tracks = try Catalog.decode(fixture("top")).hotSongs!.map(\.song)
+            precondition(!neighbors.isEmpty && !artists.isEmpty && !tracks.isEmpty)
+            print("PASS: \(neighbors.count) similar tracks, \(artists.count) artists, \(tracks.count) popular songs")
+        }
         if CommandLine.arguments.count > 1 {
             for file in ["lists", "chart", "search", "details"] {
                 let url = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(file + ".json")
