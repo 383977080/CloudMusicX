@@ -162,7 +162,7 @@ struct Library: View {
     }
 }
 
-private struct AlbumPage: View {
+struct AlbumPage: View {
     @Environment(Player.self) private var player
     let source: Song
     @State private var album: MusicAlbum?

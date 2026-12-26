@@ -457,12 +457,20 @@ extension Catalog {
         }.filter { $0.id != seed.artistID && !credits.contains($0.name) && seen.insert($0.id).inserted }
     }
 
-    func lineup(for song: Song) async throws -> Lineup {
-        var artist = song.artistID
-        if artist == nil {
-            let fields = direct ? ["ids":"[\(song.id)]"] : ["ids":String(song.id)]
-            artist = try? await get("song/detail", fields).songs?.first?.song.artistID
+    func primaryArtist(for song: Song) async -> Performer? {
+        var track = song
+        if (track.artistID ?? 0) <= 0 {
+            let ids = direct ? "[\(song.id)]" : String(song.id)
+            let response = try? await get("song/detail", ["ids": ids])
+            if let detail = response?.songs?.first(where: { $0.id == song.id }) { track = detail.song }
         }
+        guard let id = track.artistID, id > 0 else { return nil }
+        let name = track.artist.components(separatedBy: " / ").first ?? track.artist
+        return Performer(id: id, name: name, image: nil)
+    }
+
+    func lineup(for song: Song) async throws -> Lineup {
+        let artist = await primaryArtist(for: song)?.id
         try Task.checkCancellation()
         if let artist, artist > 0 {
             let query = [direct ? "artistid" : "id": String(artist), "limit":"20", "offset":"0"]

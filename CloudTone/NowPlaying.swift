@@ -10,7 +10,18 @@ struct NowPlaying: View {
     @State private var pull: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @AppStorage("player.page") private var page = Page.cover
+    @State private var page = Page(rawValue: UserDefaults.standard.string(forKey: "player.page") ?? "") ?? .cover
+    private enum Destination: Identifiable {
+        case artist(Song), album(Song), search(String)
+        var id: String {
+            switch self {
+            case .artist(let song): return "artist-\(song.id)"
+            case .album(let song): return "album-\(song.id)"
+            case .search(let name): return "search-\(name)"
+            }
+        }
+    }
+    @State private var destination: Destination?
     @State private var controlsHidden = false
     @State private var activity = 0
     @State private var choosingRoute = false
@@ -19,7 +30,7 @@ struct NowPlaying: View {
     private var immersive: Bool { page == .lyrics && controlsHidden && !voiceOver }
     private var idleKey: Int? {
         guard page == .lyrics, !immersive, !voiceOver, !dragging,
-              scrub == nil, !choosingRoute, artist == nil else { return nil }
+              scrub == nil, !choosingRoute, destination == nil else { return nil }
         return activity
     }
 
@@ -32,7 +43,6 @@ struct NowPlaying: View {
     }
 
     @State private var scrub: Double?
-    @Namespace private var artwork
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
@@ -40,9 +50,26 @@ struct NowPlaying: View {
                     .simultaneousGesture(pullGesture(top: geo.safeAreaInsets.top))
             }
             .onAppear {
-                withAnimation(reduced ? nil : .spring(duration: 0.50, bounce: 0)) {
+                withAnimation(reduced ? nil : .timingCurve(0.18, 0.80, 0.23, 1, duration: 0.46)) {
                     opened = true
                 }
+            }
+            .onChange(of: page) { UserDefaults.standard.set(page.rawValue, forKey: "player.page") }
+            .sheet(item: $destination) { target in
+                NavigationStack {
+                    Group {
+                        switch target {
+                        case .artist(let track): PlayerArtist(song: track)
+                        case .album(let track): AlbumPage(source: track)
+                        case .search(let name): Search(input: name)
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭", systemImage: "xmark") { destination = nil }
+                        }
+                    }
+                }.tint(.pink)
             }
             .onChange(of: dragging) {
                 if !dragging && !closing && pull > 0 { rebound() }
@@ -85,7 +112,7 @@ struct NowPlaying: View {
     private func pullGesture(top: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { value in
-                guard !closing, page == .cover || value.startLocation.y <= top + 60 else { return }
+                guard !closing, page == .cover || value.startLocation.y <= top + 92 else { return }
                 let delta = value.translation
                 if pull > 0 || delta.height > abs(delta.width) * 1.45 { pull = max(0, delta.height) }
             }
@@ -104,7 +131,7 @@ struct NowPlaying: View {
     private func dismiss() {
         guard !closing else { return }
         closing = true
-        withAnimation(reduced ? nil : .spring(duration: 0.52, bounce: 0), completionCriteria: .removed) {
+        withAnimation(reduced ? nil : .timingCurve(0.28, 0.57, 0.22, 1, duration: 0.39), completionCriteria: .removed) {
             opened = false
         } completion: {
             didClose()
@@ -125,31 +152,36 @@ struct NowPlaying: View {
                         .frame(maxWidth: .infinity).frame(height: wide ? 22 : 32).contentShape(Rectangle())
                 }.accessibilityLabel("收起播放器")
                 Spacer(minLength: 0)
-                if page == .lyrics && !wide {
-                    VStack(spacing: 12) {
-                        header(song, compact: true)
-                        // Reserve the same space in both states. Only change how
-                        // much of the fixed lyric viewport is visible below.
-                        VStack(spacing: 8) {
-                            Color.clear.frame(height: readingHeight).allowsHitTesting(false)
-                            transport(song, wide: false)
-                        }
-                        .background {
-                            LyricsView(song: song, preview: scrub, immersive: immersive,
-                                       readingHeight: readingHeight).id(song.id)
+                layout {
+                    let columnWidth = wide ? (size.width - 84) / 2 : size.width - 2 * inset
+                    let fullSize = wide ? min(columnWidth, max(180, size.height - 52)) : coverSize
+                    let viewport = wide ? max(180, size.height - 116) : readingHeight
+                    ZStack(alignment: .topLeading) {
+                        if page != .cover {
+                            VStack(spacing: 12) {
+                                header(song, compact: true)
+                                if page == .lyrics {
+                                    // Keep a fixed viewport even when the transport hides.
+                                    Color.clear.frame(height: viewport)
+                                        .overlay(alignment: .top) {
+                                            LyricsView(song: song, preview: scrub, immersive: immersive,
+                                                       readingHeight: viewport, opening: !switchedPage)
+                                                .id(song.id)
+                                                .frame(height: wide ? viewport : viewport + 280)
+                                        }
+                                } else {
+                                    queue(song).frame(height: viewport)
+                                }
+                            }
+                            .transition(.opacity)
                         }
                     }
-                } else {
-                    layout {
-                        VStack(spacing: 12) {
-                            if page != .cover { header(song, compact: true) }
-                            stage(song)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: wide ? max(180, size.height - (page == .cover ? 52 : 116)) :
-                                        (page == .cover ? coverSize : readingHeight))
-                        }
-                        transport(song, wide: wide)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: page == .cover ? fullSize : viewport + 60, alignment: .top)
+                    .overlay(alignment: .topLeading) {
+                        movingCover(song, side: fullSize, width: columnWidth)
                     }
+                    transport(song, wide: wide)
                 }
                 Color.clear.frame(height: wide ? 6 : 12).accessibilityHidden(true)
             }
@@ -168,7 +200,10 @@ struct NowPlaying: View {
             .accessibilityHidden(immersive)
     }
 
+    @State private var switchedPage = false
+
     private func change(_ target: Page) {
+        switchedPage = true
         withAnimation(reduced ? nil : .spring(duration: 0.46, bounce: 0.08)) {
             controlsHidden = false
             activity &+= 1
@@ -176,47 +211,53 @@ struct NowPlaying: View {
         }
     }
 
-    @ViewBuilder private func stage(_ song: Song) -> some View {
-        switch page {
-        case .cover:
-            Artwork(url: song.art, radius: 12, pixels: 1000)
-                .aspectRatio(1, contentMode: .fit)
-                .id(song.id).transition(.opacity)
-                .animation(reduced ? nil : .easeInOut(duration: 0.24), value: song.id)
-                .shadow(color: .black.opacity(player.playing ? 0.34 : 0.14), radius: player.playing ? 19 : 8, y: player.playing ? 14 : 5)
-                .scaleEffect(player.playing || reduced ? 1 : 0.80)
-                .animation(reduced ? nil : .spring(response: 0.48, dampingFraction: 0.82), value: player.playing)
-                .matchedGeometryEffect(id: "art", in: artwork)
-                .gesture(DragGesture(minimumDistance: 28).onEnded { drag in
-                    let x = drag.translation.width, y = drag.translation.height
-                    if abs(x) > abs(y), abs(x) > 70 { player.step(x < 0 ? 1 : -1) }
+    // Keep the same decoded image, gesture and transport throughout both
+    // directions. Only transform its layer, never resize the image per frame.
+    private func movingCover(_ song: Song, side: CGFloat, width: CGFloat) -> some View {
+        let compact = page != .cover
+        let scale: CGFloat = compact ? 48 / side : (player.playing || reduced ? 1 : 0.80)
+        let x = compact ? 0 : (width - side * scale) / 2
+        let y = compact ? 0 : side * (1 - scale) / 2
+        return Artwork(url: song.art, radius: compact ? side * 0.145 : 12, pixels: 1000)
+            .frame(width: side, height: side)
+            .id(song.id).transition(.opacity)
+            .animation(reduced ? nil : .easeInOut(duration: 0.24), value: song.id)
+            .shadow(color: .black.opacity(compact ? 0 : (player.playing ? 0.34 : 0.14)),
+                    radius: player.playing ? 19 : 8, y: player.playing ? 14 : 5)
+            .scaleEffect(scale, anchor: .topLeading)
+            .offset(x: x, y: y)
+            .animation(reduced ? nil : .spring(response: 0.48, dampingFraction: 0.82), value: player.playing)
+            .gesture(DragGesture(minimumDistance: 28).onEnded { drag in
+                let x = drag.translation.width, y = drag.translation.height
+                if abs(x) > abs(y), abs(x) > 70 { player.step(x < 0 ? 1 : -1) }
+            })
+            .allowsHitTesting(!compact)
+            .accessibilityHidden(true)
+    }
 
-                })
-        case .lyrics: LyricsView(song: song, preview: scrub, immersive: immersive).id(song.id)
-        case .queue:
-            VStack {
-                HStack {
-                    Text("播放队列").font(.title2.bold())
-                    Spacer()
-                    Button { player.toggleShuffle() } label: {
-                        Image(systemName: "shuffle").frame(width: 44, height: 40)
-                            .background(.white.opacity(player.queue.shuffled ? 0.26 : 0.06), in: .rect(cornerRadius: 10))
-                    }.accessibilityLabel(player.queue.shuffled ? "关闭随机播放" : "随机播放")
-                    Button { player.cycleMode() } label: {
-                        Image(systemName: player.queue.mode == .repeatOne ? "repeat.1" : "repeat")
-                            .frame(width: 44, height: 40)
-                            .background(.white.opacity(player.queue.mode == .sequential ? 0.06 : 0.26), in: .rect(cornerRadius: 10))
-                    }.accessibilityLabel(player.queue.mode.label)
-                }
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading) {
-                            ForEach(player.queue.songs) { item in
-                                SongRow(song: item, songs: player.queue.songs).id(item.id)
-                            }
+    private func queue(_ song: Song) -> some View {
+        VStack {
+            HStack {
+                Text("播放队列").font(.title2.bold())
+                Spacer()
+                Button { player.toggleShuffle() } label: {
+                    Image(systemName: "shuffle").frame(width: 44, height: 40)
+                        .background(.white.opacity(player.queue.shuffled ? 0.26 : 0.06), in: .rect(cornerRadius: 10))
+                }.accessibilityLabel(player.queue.shuffled ? "关闭随机播放" : "随机播放")
+                Button { player.cycleMode() } label: {
+                    Image(systemName: player.queue.mode == .repeatOne ? "repeat.1" : "repeat")
+                        .frame(width: 44, height: 40)
+                        .background(.white.opacity(player.queue.mode == .sequential ? 0.06 : 0.26), in: .rect(cornerRadius: 10))
+                }.accessibilityLabel(player.queue.mode.label)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(player.queue.songs) { item in
+                            SongRow(song: item, songs: player.queue.songs).id(item.id)
                         }
-                    }.onChange(of: song.id, initial: true) { proxy.scrollTo(song.id, anchor: .center) }
-                }
+                    }
+                }.onChange(of: song.id, initial: true) { proxy.scrollTo(song.id, anchor: .center) }
             }
         }
     }
@@ -225,14 +266,23 @@ struct NowPlaying: View {
         HStack(spacing: compact ? 10 : 2) {
             if compact {
                 Button { change(.cover) } label: {
-                    Artwork(url: song.art, radius: 7, pixels: 400)
-                        .matchedGeometryEffect(id: "art", in: artwork).frame(width: 48, height: 48)
+                    Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel("返回封面")
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(song.name).font(compact ? .headline : .system(size: 22, weight: .bold))
-                Text(song.artist).font(compact ? .subheadline : .system(size: 20)).foregroundStyle(.white.opacity(0.68))
-            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                Button("前往艺人", systemImage: "music.mic") { destination = .artist(song) }
+                Button("前往专辑", systemImage: "square.stack") { destination = .album(song) }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.name).font(compact ? .headline : .system(size: 22, weight: .bold))
+                    Text(song.artist).font(compact ? .subheadline : .system(size: 20)).foregroundStyle(.white.opacity(0.68))
+                }
+                .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(song.name)，\(song.artist)")
+            .accessibilityHint("前往艺人或专辑")
             Button { player.like(song) } label: {
                 Image(systemName: player.liked(song) ? "star.fill" : "star")
                     .symbolEffect(.bounce, value: player.liked(song))
@@ -242,18 +292,14 @@ struct NowPlaying: View {
                 Button(player.liked(song) ? "取消喜欢" : "喜欢", systemImage: "star") { player.like(song) }
                 Button(player.queue.shuffled ? "关闭随机播放" : "随机播放", systemImage:"shuffle") { player.toggleShuffle() }
                 Button(player.queue.mode.label, systemImage: "repeat") { player.cycleMode() }
-                Button("搜索歌手", systemImage: "magnifyingglass") { artist = song.artist }
+                Button("搜索歌手", systemImage: "magnifyingglass") { destination = .search(song.artist) }
                 ShareLink(item: URL(string:"https://music.163.com/song?id=\(song.id)")!) { Label("分享歌曲", systemImage:"square.and.arrow.up") }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).frame(width: 34,height: 34)
                     .background(.white.opacity(0.16), in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("更多")
         }
-        .sheet(isPresented: Binding(get: { artist != nil }, set: { if !$0 { artist = nil } })) {
-            NavigationStack { Search(input: artist ?? "") }
-        }
     }
-    @State private var artist: String?
 
     private func controls(_ song: Song) -> some View {
         VStack(spacing: 13) {
@@ -323,8 +369,29 @@ struct NowPlaying: View {
     }
 }
 
-// The sheet keeps its layout throughout a drag. The same spring parameter
-// drives the return trip from the release point to the measured accessory.
+private struct PlayerArtist: View {
+    let song: Song
+    @Environment(Player.self) private var player
+    @State private var resolved: Performer?
+    @State private var unavailable = false
+
+    var body: some View {
+        Group {
+            if let resolved { PerformerSongs(artist: resolved) }
+            else if unavailable { Search(input: song.artist) }
+            else { ProgressView("正在加载艺人") }
+        }
+        .task(id: song.id) {
+            let person = await player.catalog.primaryArtist(for: song)
+            guard !Task.isCancelled else { return }
+            resolved = person
+            unavailable = person == nil
+        }
+    }
+}
+
+// Top, bottom and sides follow independent paths. During the drag the
+// player travels as a sheet. The lower edge folds in only near the dock.
 private struct PlayerZoom: AnimatableModifier {
     let song: Song
     let screen: CGRect
@@ -337,36 +404,47 @@ private struct PlayerZoom: AnimatableModifier {
         set { expansion = newValue.first; pull = newValue.second }
     }
 
+    private func smooth(_ value: CGFloat) -> CGFloat {
+        let u = min(1, max(0, value))
+        return u * u * (3 - 2 * u)
+    }
+
     func body(content: Content) -> some View {
         let t = min(1, max(0, expansion))
-        let drag = min(max(0, pull * 0.78), screen.height * 0.62)
-        let dragScale = 1 - min(0.11, drag / 2300)
-        let roundness = min(1, drag / 110)
-        let topRadius = min(54, screen.width * 0.13) * roundness * (2 - roundness)
-        let width = mini.width + (screen.width * dragScale - mini.width) * t
-        let height = mini.height + (screen.height * dragScale - mini.height) * t
-        let x = mini.midX + (screen.midX - mini.midX) * t
-        let y = mini.midY + (screen.midY + drag - mini.midY) * t
-        let radius = min(height / 2, topRadius * t + (1 - t) * 54)
+        let drag = min(max(0, pull * 0.94), screen.height * 0.68)
+        let corner = min(54, screen.width * 0.13)
+        let top = mini.minY + (screen.minY + drag - mini.minY) * t
+        let bottom = mini.maxY + (screen.maxY - mini.maxY) * smooth(t / 0.35) + drag * t
+        let height = max(mini.height, bottom - top)
+        let spread = 1 - pow(1 - t, 4)
+        let width = mini.width + (screen.width - mini.width) * spread
+        let x = mini.midX + (screen.midX - mini.midX) * spread
+        let radius = min(height / 2, corner * max(smooth(drag / 96), smooth((1 - t) / 0.17)))
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let full = smooth((t - 0.39) / 0.36)
+        let artwork = smooth((t - 0.08) / 0.62)
         return content
-            .scaleEffect(dragScale * (0.33 + 0.67 * t))
-            .frame(width: width, height: height)
-            .background { PlayerBackground(song: song).frame(width: screen.width, height: screen.height) }
-            .overlay {
-                // Swap only the controls inside the capsule at the end of
-                // the travel. The panel itself remains opaque throughout.
-                if t < 0.18 {
+            .opacity(full)
+            .frame(width: width, height: height, alignment: .top)
+            .background {
+                ZStack {
+                    Rectangle().fill(.regularMaterial)
+                    PlayerBackground(song: song)
+                        .frame(width: screen.width, height: screen.height)
+                        .opacity(artwork)
+                }
+            }
+            .overlay(alignment: .top) {
+                if t < 0.75 {
                     MiniPlayer(song: song, compact: mini.width < 300) {}
-                        .frame(width: mini.width, height: mini.height)
-                        .background(.regularMaterial, in: Capsule())
-                        .opacity(1 - t / 0.18)
+                        .frame(width: width, height: mini.height)
+                        .opacity(1 - full)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
             .clipShape(shape)
-            .position(x: x, y: y)
+            .position(x: x, y: top + height / 2)
     }
 }
 

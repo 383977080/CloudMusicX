@@ -5,22 +5,24 @@ struct CloudToneApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var player = Player()
     @State private var miniFrame = CGRect.zero
+    private enum Section { case discover, inbox, library, search }
+    @State private var selection = Section.discover
     @State private var expanded = false
     @State private var options = false
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                Tab("发现", image: "TabDiscover") {
+            TabView(selection: $selection) {
+                Tab("发现", image: selection == .discover ? "TabDiscoverSelected" : "TabDiscover", value: .discover) {
                     NavigationStack { Discover() }
                 }
-                Tab("私信", image: "TabInbox") {
+                Tab("私信", image: selection == .inbox ? "TabInboxSelected" : "TabInbox", value: .inbox) {
                     Inbox()
                 }
-                Tab("我的", image: "TabLibrary") {
+                Tab("我的", image: selection == .library ? "TabLibrarySelected" : "TabLibrary", value: .library) {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass") {
+                Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .prominent) {
                     NavigationStack { Search() }
                 }
             }

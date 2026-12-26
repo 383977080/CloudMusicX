@@ -196,7 +196,7 @@ struct RecommendationPage: View {
     }
 }
 
-private struct PerformerSongs: View {
+struct PerformerSongs: View {
     @Environment(Player.self) private var player
     let artist: Performer
     @State private var songs: [Song]?

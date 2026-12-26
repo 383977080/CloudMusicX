@@ -74,7 +74,11 @@ struct Discover: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 ProfileButton { preferences = true }
+                    .buttonStyle(.plain)
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
             }
+            .sharedBackgroundVisibility(.hidden)
         }
         .sheet(isPresented: $preferences) { SettingsView() }
         .sheet(isPresented: $login) { ScanLogin() }

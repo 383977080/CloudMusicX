@@ -22,7 +22,27 @@ final class Player {
     @ObservationIgnored private var coverTask: Task<Void, Never>?
     @ObservationIgnored private var cover: MPMediaItemArtwork?
     @ObservationIgnored private let imageCache = NSCache<NSURL, UIImage>()
+    // Only keep the current song in memory. Reopening can start the entrance
+    // on the first frame without a second network request or YRC parse.
+    @ObservationIgnored private var lyricCache: (source: String, id: Int, lines: [Verse])?
+
+    func cachedLyrics(for id: Int) -> [Verse]? {
+        guard let cache = lyricCache, cache.id == id, cache.source == sourceKey else { return nil }
+        return cache.lines
+    }
+
+    func loadLyrics(for id: Int) async throws -> [Verse] {
+        if let lines = cachedLyrics(for: id) { return lines }
+        let key = sourceKey
+        let lines = try await catalog.lyrics(id)
+        try Task.checkCancellation()
+        guard current?.id == id, key == sourceKey else { throw CancellationError() }
+        lyricCache = (key, id, lines)
+        return lines
+    }
+
     func signOut() {
+        lyricCache = nil
         account.logout()
         stopItem()
         queue = PlayQueue()
