@@ -1,0 +1,28 @@
+name: Export silent iPhone Air test recording
+on:
+  push:
+    branches: ['cloudtone-build-motion114']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: UI-Motion
+          run-id: 51915759169
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Export a phone-sized preview of the player tests
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -nostdin -hide_banner -sseof -135 -i motion.mov -vf 'fps=30,scale=540:-2:flags=lanczos' -an -pix_fmt yuv420p -c:v libx264 -crf 16 -preset fast -movflags +faststart preview.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UI-Preview
+          path: preview.mp4
+          retention-days: 1
