@@ -84,3 +84,5 @@ SwiftUI 客户端，目标系统 iOS 27。使用 Xcode 27 打开 CloudTone.xcode
 播放页显示期间，AVPlayer 周期回调以 1/60 秒为请求间隔，在回调时读取当前媒体时间。进度条、歌词行和字级高亮读取同一个采样值。后台快照继续低频保存。跳转采用精确 seek 并区分请求次序，拖动、重复定位及回退时直接定位。YRC 按绝对毫秒处理，行头与音节范围相交时保留提前演唱的首字和跨过行尾的尾音。无字级时间的 LRC 仅能在相邻行之间估算字级进度。
 
 同步策略参考 [Apple Music Like Lyrics 的跳转与连续时间处理](https://github.com/amll-dev/applemusic-like-lyrics/blob/c8766ba32e3dff71ced05764d50afae48ba35417/packages/core/src/lyric-player/base/index.ts#L573-L607)、[LyricsKit 的时间偏移和查行](https://github.com/ddddxxx/LyricsKit/blob/8a61b97cfc853858537e4ff0890d0ba16f20ebc9/Sources/LyricsCore/Lyrics.swift#L124-L149) 和 [Lyricify Lyrics Helper Swift 的 YRC 音节解析](https://github.com/WXRIW/Lyricify-Lyrics-Helper-Swift/blob/4175c5a8cc0077a93bddffe7b4d2582bc60c27a0/Sources/LyricifyLyricsHelper/Parsers/TextParsers.swift#L314-L405)。未引入外部运行库。
+
+底栏展开时搜索与发现、私信、我的同组。上滑时由系统将播放条改为 inline，搜索移动到最右侧。检查滚动恢复、切换搜索和暂停时的布局。

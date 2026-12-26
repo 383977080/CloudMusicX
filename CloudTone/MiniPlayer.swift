@@ -43,6 +43,7 @@ struct MiniAccessory: View {
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let song: Song
+    @Binding var inline: Bool
     let expand: () -> Void
 
     var body: some View {
@@ -61,6 +62,9 @@ struct MiniAccessory: View {
                     player.toggleShuffle()
                 }
                 SongActions(song: song)
+            }
+            .onChange(of: placement, initial: true) {
+                inline = placement == .inline
             }
     }
 }

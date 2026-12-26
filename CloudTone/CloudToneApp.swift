@@ -7,6 +7,7 @@ struct CloudToneApp: App {
     private enum Section { case discover, inbox, library, search }
     @State private var selection = Section.discover
     @State private var expanded = false
+    @State private var inlinePlayer = false
     // The sheet binding may turn false before interactive dismissal finishes.
     // Keep the underlying menu and alert presenter inactive until onDismiss.
     @State private var playerSession = false
@@ -29,14 +30,14 @@ struct CloudToneApp: App {
                 Tab("我的", image: selection == .library ? "TabLibrarySelected" : "TabLibrary", value: .library) {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .prominent) {
+                Tab("搜索", systemImage: "magnifyingglass", value: .search, role: inlinePlayer && player.current != nil ? .prominent : nil) {
                     NavigationStack { Search() }
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
-                    MiniAccessory(song: song, expand: showPlayer)
+                    MiniAccessory(song: song, inline: $inlinePlayer, expand: showPlayer)
                         .allowsHitTesting(!playerSession)
                 }
             }
@@ -44,7 +45,7 @@ struct CloudToneApp: App {
             .sheet(isPresented: $expanded, onDismiss: { playerSession = false }) {
                 NowPlaying()
             }
-            .onChange(of: player.current?.id) { if player.current == nil { expanded = false } }
+            .onChange(of: player.current?.id) { if player.current == nil { expanded = false; inlinePlayer = false } }
             .playbackErrors(active: !playerSession)
             .task { if player.gateway.isEmpty { await player.account.refresh() } }
             .onChange(of: phase) { if phase != .active { player.checkpoint(force: true) } }
