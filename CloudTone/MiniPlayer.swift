@@ -8,16 +8,20 @@ struct MiniPlayer: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Button(action: expand) {
-                HStack(spacing: 10) {
-                    Artwork(url: song.art, radius: 6).frame(width: 36, height: 36)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(song.name).font(.subheadline.weight(.semibold))
-                        Text(song.artist).font(.caption).foregroundStyle(.secondary)
-                    }.lineLimit(1)
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }
+            // An ordinary button can activate when a horizontal drag ends
+            // over the accessory. Require a stationary tap on the title.
+            HStack(spacing: 10) {
+                Artwork(url: song.art, radius: 6).frame(width: 36, height: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(song.name).font(.subheadline.weight(.semibold))
+                    Text(song.artist).font(.caption).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Spacer(minLength: 0)
+            }.contentShape(Rectangle())
+            .onTapGesture(perform: expand)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { expand() }
             Button { player.toggle() } label: {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
