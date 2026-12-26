@@ -7,19 +7,22 @@ struct MiniPlayer: View {
     let song: Song
     let playback: Namespace.ID
     let expand: () -> Void
-    let search: () -> Void
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    private var compact: Bool { placement == .inline }
 
     var body: some View {
         HStack(spacing: 4) {
             // An ordinary button can activate when a horizontal drag ends
             // over the accessory. Require a stationary tap on the title.
-            HStack(spacing: 10) {
-                Artwork(url: song.art, radius: 6).frame(width: 36, height: 36)
+            HStack(spacing: compact ? 8 : 10) {
+                Artwork(url: song.art, radius: 6)
+                    .frame(width: compact ? 30 : 36, height: compact ? 30 : 36)
                     .matchedTransitionSource(id: Self.artworkID, in: playback)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(song.name).font(.subheadline.weight(.semibold))
-                    Text(song.artist).font(.caption).foregroundStyle(.secondary)
+                    Text(song.name).font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                    Text(song.artist).font(compact ? .caption2 : .caption)
+                        .foregroundStyle(compact ? Color.primary : Color.secondary)
                 }.lineLimit(1)
                 .truncationMode(.tail)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -33,16 +36,14 @@ struct MiniPlayer: View {
             transport
         }
         .buttonStyle(.plain)
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
+        .padding(.leading, compact ? 16 : 10)
+        .padding(.trailing, compact ? 8 : 4)
         .contentShape(Rectangle())
     }
 
-    // The accessory owns the glass and the minimization animation. Keep both
-    // controls in one fixed-width row, including during interactive reversal.
+    // TabView owns both outer buttons. Adapt only the accessory contents.
     private var transport: some View {
-        let compact = placement == .inline
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Button { player.toggle() } label: {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
@@ -52,19 +53,16 @@ struct MiniPlayer: View {
             .accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
             .accessibilityIdentifier("mini.playPause")
 
-            // Switch the symbol on the existing button. Inserting a glass
-            // view here gives it a separate transition across the play icon.
-            Button {
-                if compact { search() } else { player.step(1) }
-            } label: {
-                Image(systemName: compact ? "magnifyingglass" : "forward.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .contentTransition(.identity)
-                    .frame(width: 48, height: 44)
-                    .contentShape(Rectangle())
+            if !compact {
+                Button { player.step(1) } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 48, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("下一首")
+                .accessibilityIdentifier("mini.next")
             }
-            .accessibilityLabel(compact ? "搜索" : "下一首")
-            .accessibilityIdentifier(compact ? "mini.search" : "mini.next")
         }
         .fixedSize()
         .layoutPriority(1)
@@ -76,10 +74,9 @@ struct MiniAccessory: View {
     let song: Song
     let playback: Namespace.ID
     let expand: () -> Void
-    let search: () -> Void
 
     var body: some View {
-        MiniPlayer(song: song, playback: playback, expand: expand, search: search)
+        MiniPlayer(song: song, playback: playback, expand: expand)
             .contentShape(.contextMenuPreview, Capsule())
             .contextMenu {
                 Button("正在播放", systemImage: "arrow.up.left.and.arrow.down.right", action: expand)

@@ -30,17 +30,15 @@ struct CloudToneApp: App {
                 Tab("我的", image: selection == .library ? "TabLibrarySelected" : "TabLibrary", value: .library) {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass", value: .search) {
+                Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
                     NavigationStack { Search() }
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
-                    MiniAccessory(song: song, playback: playback, expand: showPlayer) {
-                        selection = .search
-                    }
-                    .allowsHitTesting(!playerSession)
+                    MiniAccessory(song: song, playback: playback, expand: showPlayer)
+                        .allowsHitTesting(!playerSession)
                 }
             }
             .tint(.pink)
