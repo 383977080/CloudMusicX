@@ -289,6 +289,13 @@ struct SettingsView: View {
     @State private var login = false
     @State private var confirmLogout = false
 
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        guard let build = info?["CFBundleVersion"] as? String else { return version }
+        return "\(version)（构建号 \(build)）"
+    }
+
     private var identity: some View {
         VStack(spacing: 12) {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -383,7 +390,16 @@ struct SettingsView: View {
                     }
                 }
                 Section("关于 CloudMusicX") {
-                    Text("CloudMusicX是一款第三方网易云音乐，使用原生Swift UI构建，专注于提供简洁流畅的网易云播放与歌词体验")
+                    Text("CloudMusicX 是用原生 SwiftUI 构建的第三方网易云音乐客户端，专注于流畅的播放和逐字歌词体验。")
+                    LabeledContent("版本", value: appVersion)
+                    Text("本应用由第三方独立开发，与网易云音乐及 Apple 无官方关联。音乐、歌词、封面和商标归各自权利人所有。请仅使用你有权访问的内容。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    NavigationLink("隐私说明") { PrivacyDetails() }
+                    NavigationLink("参考项目与致谢") { ProjectCredits() }
+                    if let url = URL(string: "https://github.com/FFFFNP/CloudMusicX") {
+                        Link("在 GitHub 查看项目", destination: url)
+                    }
                 }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
@@ -401,5 +417,64 @@ struct SettingsView: View {
         }
         // Initialize once for this sheet, not on each return from a subpage.
         .onAppear { fontSize = savedSize; quality = savedQuality }
+    }
+}
+
+private struct PrivacyDetails: View {
+    var body: some View {
+        List {
+            Section("账号与登录") {
+                Text("登录和安全验证通过网易云官方服务完成。应用使用登录会话访问你的账号，不保存密码或短信验证码。")
+                Text("登录凭据保存在设备钥匙串中。若签名不支持钥匙串，登录仅在本次运行期间有效。")
+            }
+            Section("访问网易云服务") {
+                Text("默认情况下，搜索词、歌曲和歌单标识会发送给网易云服务，用于获取结果、播放地址、歌词和封面。登录后，喜欢或取消喜欢会同步到你的网易云账号。")
+                Text("打开私信时，应用向网易云请求会话和消息。消息历史仅在内存中显示。点「发送」后，回复内容和收件人信息会发送给网易云。")
+            }
+            Section("本机数据与退出登录") {
+                Text("应用在本机保存访客收藏、播放历史、队列、进度和偏好设置。退出登录会停止播放，清除本机会话、当前队列和续播进度，保留访客收藏、播放历史及偏好设置。")
+                Text("反馈问题时，请勿公开登录二维码、Cookie、私信或其他个人信息。")
+            }
+        }
+        .navigationTitle("隐私说明")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ProjectCredits: View {
+    var body: some View {
+        List {
+            Section("界面与交互") {
+                Text("界面布局与播放交互参考了 Apple Music。")
+                project("MeloX", "youshen2/MeloX", "播放器缩放转场和歌词逐行跟随")
+                project("BetterLyrics", "jayfunc/BetterLyrics", "逐字高亮与长音表现")
+            }
+            Section("歌词解析与同步") {
+                project("Lyricify Lyrics Helper", "WXRIW/Lyricify-Lyrics-Helper", "YRC 时间戳与署名行解析")
+                project("Lyricify Lyrics Helper Swift", "WXRIW/Lyricify-Lyrics-Helper-Swift", "YRC 音节解析")
+                project("Apple Music Like Lyrics", "amll-dev/applemusic-like-lyrics", "连续播放与进度跳转时的歌词同步")
+                project("LyricsKit", "ddddxxx/LyricsKit", "时间偏移和当前行定位")
+            }
+            Section("图标来源") {
+                project("Simple Icons", "simple-icons/simple-icons", "网易云音乐标志轮廓，调整了颜色和材质")
+            }
+            Section("许可说明") {
+                Text("各参考项目的许可条款见对应仓库。CloudMusicX 目前未指定开源许可证。")
+            }
+        }
+        .navigationTitle("参考项目与致谢")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func project(_ name: String, _ repository: String, _ description: String) -> some View {
+        if let url = URL(string: "https://github.com/" + repository) {
+            Link(destination: url) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(name, systemImage: "arrow.up.right.square")
+                    Text(description).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }

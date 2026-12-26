@@ -1,4 +1,10 @@
-# CloudMusicX 1.18 · iOS 27
+# CloudMusicX 1.0.0 · iOS 27
+
+首个公开发行版采用 1.0.0（构建号 20）。以下 1.5 至 1.18 等编号沿用开发阶段的测试记录。
+
+## 发布前检查
+
+打开「设置」底部的「关于 CloudMusicX」，核对版本与构建号。检查「隐私说明」和「参考项目与致谢」在访客状态下也可以阅读，外部链接应指向列出的项目。安装包和校验文件见 [GitHub Releases](https://github.com/FFFFNP/CloudMusicX/releases)。
 
 ## 1.10 边缘检查
 
