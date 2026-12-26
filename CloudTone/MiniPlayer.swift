@@ -1,8 +1,11 @@
 import SwiftUI
 
 struct MiniPlayer: View {
+    // The same source survives track changes and both accessory placements.
+    static let artworkID = "playingArtwork"
     @Environment(Player.self) private var player
     let song: Song
+    let playback: Namespace.ID
     let compact: Bool
     let expand: () -> Void
 
@@ -12,6 +15,7 @@ struct MiniPlayer: View {
             // over the accessory. Require a stationary tap on the title.
             HStack(spacing: 10) {
                 Artwork(url: song.art, radius: 6).frame(width: 36, height: 36)
+                    .matchedTransitionSource(id: Self.artworkID, in: playback)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(song.name).font(.subheadline.weight(.semibold))
                     Text(song.artist).font(.caption).foregroundStyle(.secondary)
@@ -43,11 +47,12 @@ struct MiniAccessory: View {
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let song: Song
+    let playback: Namespace.ID
     @Binding var inline: Bool
     let expand: () -> Void
 
     var body: some View {
-        MiniPlayer(song: song, compact: placement == .inline, expand: expand)
+        MiniPlayer(song: song, playback: playback, compact: placement == .inline, expand: expand)
             .contentShape(.contextMenuPreview, Capsule())
             .contextMenu {
                 Button("正在播放", systemImage: "arrow.up.left.and.arrow.down.right", action: expand)

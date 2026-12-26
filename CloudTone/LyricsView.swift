@@ -42,6 +42,7 @@ private struct SyncedLyrics: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage("lyricsSize") private var lyricsSize = 26.0
     let lines: [Verse]
     let cursor: Verse.Cursor
@@ -53,9 +54,11 @@ private struct SyncedLyrics: View {
     @Binding var browsing: Bool
     @State private var layoutReady = false
     @State private var entered = false
+    @State private var movement = LineMovement()
+    @State private var sizes = RowSizes()
     private var active: Int? { cursor.index }
-    private let lineSpacing: CGFloat = 23
-    private let maximumBlur: CGFloat = 3.8
+    private let lineSpacing: CGFloat = 25
+    private let maximumBlur: CGFloat = 4
     private var blurMargin: CGFloat { ceil(maximumBlur * 4) }
 
     private func anchor(in height: CGFloat, visible: CGFloat) -> UnitPoint {
@@ -77,6 +80,11 @@ private struct SyncedLyrics: View {
                     LazyVStack(alignment: .leading, spacing: lineSpacing) {
                         ForEach(lines.indices, id: \.self) { index in
                             row(index)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                    sizes.heights[index] = height
+                                }
+                                .modifier(FollowingLine(movement: movement, index: index,
+                                                       enabled: !reduceMotion && !browsing && preview == nil))
                                 .id(index)
                         }
                     }
@@ -90,8 +98,8 @@ private struct SyncedLyrics: View {
                 .onScrollPhaseChange { _, phase in
                     browsing = phase == .tracking || phase == .interacting || phase == .decelerating
                 }
-                // Animate the viewport once, not each lazy row. A late network
-                // response and a cache hit both wait for the same two signals.
+                // A late network response and a cache hit both wait for the
+                // presentation and the first valid layout before entering.
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.containerSize.height > 0 && geometry.contentSize.height > 0
                 } action: { _, ready in
@@ -115,21 +123,33 @@ private struct SyncedLyrics: View {
                     // Set the reading position before the entrance transaction.
                     // Releasing a cancelled dismissal must not replay the entrance.
                     withAnimation(nil) { proxy.scrollTo(active ?? 0, anchor: readingAnchor) }
-                    let motion = Animation.spring(duration: opening ? 0.98 : 0.60, bounce: 0.14)
-                    withAnimation(reduceMotion || browsing || preview != nil ? nil : motion) {
+                    let animate = !reduceMotion && !browsing && preview == nil
+                    let start = LineMovement(focus: active ?? 0, distance: visible * (opening ? 0.60 : 0.25),
+                                             available: opening ? 1.15 : 0.72)
+                    withAnimation(animate ? start.spring : nil) {
+                        movement = animate ? start : LineMovement()
                         entered = true
                     }
                 }
                 .onChange(of: cursor) { previous, current in
                     guard entered, presented, !browsing || current.revision != previous.revision else { return }
-                    if let next = current.index, current.follows(previous), !reduceMotion {
-                        let interval = next + 1 < lines.count ? lines[next + 1].time - lines[next].time : 1
-                        let duration = min(0.70, max(0.12, interval * 0.80))
-                        withAnimation(.spring(duration: duration, bounce: 0.12)) {
-                            proxy.scrollTo(next, anchor: readingAnchor)
+                    guard let previousIndex = previous.index, let next = current.index,
+                          current.follows(previous), !reduceMotion, !browsing else {
+                        withAnimation(nil) {
+                            movement = LineMovement()
+                            proxy.scrollTo(current.index ?? 0, anchor: readingAnchor)
                         }
-                    } else {
-                        withAnimation(nil) { proxy.scrollTo(current.index ?? 0, anchor: readingAnchor) }
+                        return
+                    }
+                    let remaining = next + 1 < lines.count ? lines[next + 1].time - player.displayTime : 1
+                    let natural = UIFont.systemFont(ofSize: lyricsSize, weight: .bold).lineHeight
+                    let previousHeight = sizes.heights[previousIndex] ?? natural
+                    let nextHeight = sizes.heights[next] ?? natural
+                    let stride = previousHeight + lineSpacing + readingAnchor.y * (nextHeight - previousHeight)
+                    let step = LineMovement(focus: next, distance: movement.distance + stride, available: remaining)
+                    withAnimation(step.spring) {
+                        movement = step
+                        proxy.scrollTo(next, anchor: readingAnchor)
                     }
                 }
                 .onChange(of: presented) {
@@ -157,31 +177,78 @@ private struct SyncedLyrics: View {
         let verse = lines[index]
         let current = index == active
         let distance = abs(index - (active ?? 0))
-        let radius = current || reduceTransparency || browsing ? 0 : min(maximumBlur, 0.55 + CGFloat(distance) * 0.86)
+        let reading = browsing || contrast == .increased || reduceTransparency
+        let radius: CGFloat = current || reading ? 0 : (distance == 1 ? 3 : maximumBlur)
+        let dim = reading ? 0.85 : 0.35
+        let unfocused = browsing ? 0.72 : (reading ? 0.46 : 0.175)
         return Button {
             player.seek(verse.time)
         } label: {
             Group {
                 if current {
                     let end = index + 1 < lines.count ? lines[index+1].time : min(player.duration, verse.time + 6)
-                    HighlightedLine(verse: verse, end: end, preview: preview,
-                                    lift: reduceMotion ? 0 : min(1.6, lyricsSize * 0.052))
+                    HighlightedLine(verse: verse, end: end, preview: preview, dim: dim,
+                                    lift: reduceMotion || browsing || preview != nil ? 0 : 2)
                 } else {
-                    Text(verse.text).opacity(browsing ? 0.68 : 0.46)
+                    Text(verse.text)
                 }
             }
             .font(.system(size: lyricsSize, weight: .bold))
             .foregroundStyle(.white)
             .fixedSize(horizontal: false, vertical: true)
             .multilineTextAlignment(.leading)
-            .blur(radius: radius)
-            // Never crossfade the new word mask behind the scroll animation.
-            .animation(current || reduceMotion ? nil : .smooth(duration: 0.24), value: current)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: browsing)
+            // Apply focus effects outside the time-driven glyph mask so
+            // the change of focus cannot delay the incoming syllable.
+            .animation(reduceMotion || preview != nil ? nil : .easeOut(duration: 0.12)) { line in
+                line.blur(radius: radius)
+                    .opacity(current ? 1 : unfocused)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(verse.text)
         .accessibilityHint("跳转至这一行")
+    }
+}
+
+// Measurements affect only the next cue. Do not invalidate the scroll
+// view as each lazy row reports its height.
+private final class RowSizes {
+    var heights: [Int: CGFloat] = [:]
+}
+
+private struct LineMovement {
+    var focus = 0
+    var distance: CGFloat = 0
+    var available: TimeInterval = 1
+
+    var spring: Animation {
+        let pace = min(1.0, max(0.16, available * 0.8))
+        return .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)
+            .speed(0.80 / pace)
+    }
+
+    func delay(for index: Int) -> TimeInterval {
+        let order = min(5, max(0, index - focus))
+        return Double(order) * min(0.05, max(0, available - 0.22) * 0.05)
+    }
+}
+
+private struct FollowingLine: ViewModifier {
+    let movement: LineMovement
+    let index: Int
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        // The outer offset cancels the scroll during the follower's delay.
+        // The inner one then tracks the same distance with a native spring.
+        // They cancel exactly at rest, leaving layout and hit testing intact.
+        let delay = movement.delay(for: index)
+        let motion = enabled && movement.distance != 0 ? movement.spring.delay(delay) : nil
+        content
+            .animation(motion) { line in
+                line.offset(y: -movement.distance)
+            }
+            .offset(y: movement.distance)
     }
 }
 
@@ -190,21 +257,26 @@ private struct HighlightedLine: View {
     let verse: Verse
     let end: Double
     let preview: Double?
+    let dim: Double
     let lift: CGFloat
 
     var body: some View {
         let time = preview ?? player.displayTime
-        Text(verse.text).textRenderer(LyricFill(progress: verse.highlight(at: time, until: end), lift: lift))
+        let progress = verse.highlight(at: time, until: end)
+        let index = Int(progress)
+        let held = verse.cues.indices.contains(index) && verse.cues[index].end - verse.cues[index].start >= 0.45
+        Text(verse.text).textRenderer(LyricFill(progress: progress, dim: dim, lift: lift, held: held))
     }
 }
 
 // Move ink only, preserving baselines for line breaking and scroll targeting.
 private struct LyricFill: TextRenderer {
     let progress: Double
+    let dim: Double
     let lift: CGFloat
+    let held: Bool
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        let dim = 0.46
         var index = 0
         for line in layout {
             for run in line {
@@ -216,11 +288,18 @@ private struct LyricFill: TextRenderer {
                     if amount > 0, lift > 0 {
                         let u = UnitCurve.easeInOut.value(at: min(1, amount))
                         ink.translateBy(x: 0, y: -lift * CGFloat(u))
+                        if held && amount < 1 {
+                            // Emphasize sustained syllables without moving the line.
+                            let scale = 1 + CGFloat(1 - abs(2 * u - 1)) * 0.08
+                            ink.translateBy(x: rect.midX, y: rect.midY)
+                            ink.scaleBy(x: scale, y: scale)
+                            ink.translateBy(x: -rect.midX, y: -rect.midY)
+                        }
                     }
                     if amount <= 0 {
                         ink.opacity = dim
                     } else if amount < 1 && rect.width > 0 {
-                        let feather = rect.width * 0.44
+                        let feather = min(15, rect.width * 0.60)
                         let front = rect.minX - feather + CGFloat(amount) * (rect.width + 2 * feather)
                         ink.clipToLayer { mask in
                             mask.fill(Path(rect.insetBy(dx: -2, dy: -3)), with: .linearGradient(

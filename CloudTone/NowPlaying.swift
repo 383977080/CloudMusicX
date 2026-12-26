@@ -50,7 +50,6 @@ struct NowPlaying: View {
             .onAppear { player.observeDisplayTime() }
             .onDisappear { player.stopObservingDisplayTime() }
             .preferredColorScheme(.dark)
-            .presentationDragIndicator(.hidden)
             .onChange(of: page) { UserDefaults.standard.set(page.rawValue, forKey: "player.page") }
             .sheet(item: $destination) { target in
                 NavigationStack {
@@ -283,7 +282,7 @@ struct NowPlaying: View {
 
 }
 
-// Isolate display-rate changes from the sheet, artwork and playback buttons.
+// Isolate display-rate changes from the player, artwork and playback buttons.
 private struct TransportTimeline: View {
     @Environment(Player.self) private var player
     @Binding var scrub: Double?
@@ -342,7 +341,7 @@ private struct PlayerArtist: View {
     }
 }
 
-// SwiftUI onAppear runs before the sheet's first visible frame. Use the
+// SwiftUI onAppear runs before the full-screen transition finishes. Use the
 // public appearance callbacks for readiness, including a cancelled drag.
 // This controller never handles gestures or drives the presentation.
 private struct PlayerVisibility: UIViewControllerRepresentable {

@@ -6,9 +6,10 @@ struct CloudToneApp: App {
     @State private var player = Player()
     private enum Section { case discover, inbox, library, search }
     @State private var selection = Section.discover
+    @Namespace private var playback
     @State private var expanded = false
     @State private var inlinePlayer = false
-    // The sheet binding may turn false before interactive dismissal finishes.
+    // The presentation binding may turn false before interactive dismissal finishes.
     // Keep the underlying menu and alert presenter inactive until onDismiss.
     @State private var playerSession = false
 
@@ -37,13 +38,16 @@ struct CloudToneApp: App {
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
-                    MiniAccessory(song: song, inline: $inlinePlayer, expand: showPlayer)
+                    MiniAccessory(song: song, playback: playback, inline: $inlinePlayer, expand: showPlayer)
                         .allowsHitTesting(!playerSession)
                 }
             }
             .tint(.pink)
-            .sheet(isPresented: $expanded, onDismiss: { playerSession = false }) {
+            .fullScreenCover(isPresented: $expanded, onDismiss: { playerSession = false }) {
                 NowPlaying()
+                    .presentationBackground(.clear)
+                    .presentationContentInteraction(.resizes)
+                    .navigationTransition(.zoom(sourceID: MiniPlayer.artworkID, in: playback))
             }
             .onChange(of: player.current?.id) { if player.current == nil { expanded = false; inlinePlayer = false } }
             .playbackErrors(active: !playerSession)
