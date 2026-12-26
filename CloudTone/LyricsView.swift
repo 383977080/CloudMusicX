@@ -41,6 +41,8 @@ private struct SyncedLyrics: View {
     @State private var active: Int?
     @State private var browsing = false
     private let lineSpacing: CGFloat = 23
+    private let maximumBlur: CGFloat = 3.8
+    private var blurMargin: CGFloat { ceil(maximumBlur * 4) }
 
     private func anchor(in height: CGFloat, visible: CGFloat) -> UnitPoint {
         let line = UIFont.systemFont(ofSize: lyricsSize, weight: .bold).lineHeight
@@ -69,6 +71,7 @@ private struct SyncedLyrics: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, blurMargin)
                     // Leave room to align even the first and last lines at the reading position.
                     .padding(.top, area.size.height * readingAnchor.y)
                     .padding(.bottom, area.size.height * (1 - readingAnchor.y))
@@ -106,6 +109,9 @@ private struct SyncedLyrics: View {
                 }
             }
         }
+        // Widen both the scroll clip and the fade mask. The matching inset
+        // above preserves the text origin and wrapping while blur fades out.
+        .padding(.horizontal, -blurMargin)
     }
 
     private func followLine(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
@@ -118,7 +124,7 @@ private struct SyncedLyrics: View {
         let verse = lines[index]
         let current = index == active
         let distance = abs(index - (active ?? 0))
-        let radius = current || reduceTransparency || browsing ? 0 : min(3.8, 0.55 + Double(distance) * 0.86)
+        let radius = current || reduceTransparency || browsing ? 0 : min(maximumBlur, 0.55 + CGFloat(distance) * 0.86)
         return Button {
             player.seek(verse.time)
             updateLine()

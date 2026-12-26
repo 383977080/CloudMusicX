@@ -18,6 +18,7 @@ struct RecommendationCard: View {
     let kind: RecommendationKind
     let date: Date
     let artwork: URL?
+    private let outline = RoundedRectangle(cornerRadius: 17, style: .continuous)
 
     var body: some View {
         Rectangle()
@@ -34,6 +35,8 @@ struct RecommendationCard: View {
                         motif(edge).offset(y: -edge * 0.10)
                     }.frame(width: edge, height: proxy.size.height)
                 }
+                // The scaled artwork and rings extend into adjacent links.
+                .allowsHitTesting(false)
             }
             .overlay {
                 LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
@@ -42,8 +45,9 @@ struct RecommendationCard: View {
                 Text(kind.rawValue).font(.title.bold()).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.65).padding(18)
             }
-            .clipShape(.rect(cornerRadius: 17))
-            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.06)))
+            .clipShape(outline)
+            .overlay(outline.strokeBorder(.primary.opacity(0.06)).allowsHitTesting(false))
+            .contentShape(.interaction, outline)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(kind.rawValue)
     }
