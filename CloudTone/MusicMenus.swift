@@ -1,20 +1,13 @@
 import SwiftUI
-import AudioToolbox
 
 // The native context menu handles the lift, cancellation and selection.
-@MainActor private enum MenuFeedback {
-    static let tap: SystemSoundID? = {
-        guard let url = Bundle.main.url(forResource: "MenuTap", withExtension: "wav") else { return nil }
-        var id: SystemSoundID = 0
-        return AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr ? id : nil
-    }()
+@MainActor enum MenuFeedback {
     static var last: Date = .distantPast
     static func present() {
         // A preview can be reattached when its artwork finishes loading.
         guard Date.now.timeIntervalSince(last) > 0.4 else { return }
         last = .now
         UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
-        if let tap { AudioServicesPlaySystemSound(tap) }
     }
 }
 

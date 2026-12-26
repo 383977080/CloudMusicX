@@ -70,13 +70,6 @@ struct PlayQueue: Codable {
     }
 }
 
-enum MiniSwipe {
-    static func step(x: CGFloat, y: CGFloat) -> Int? {
-        guard abs(x) >= 42, abs(x) > 1.5 * abs(y) else { return nil }
-        return x < 0 ? -1 : 1
-    }
-}
-
 struct PlaybackSnapshot: Codable {
     let queue: PlayQueue
     let gateway: String

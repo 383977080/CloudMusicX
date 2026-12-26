@@ -6,44 +6,54 @@ struct CloudToneApp: App {
     @State private var player = Player()
     @State private var miniFrame = CGRect.zero
     @State private var expanded = false
+    @State private var options = false
 
     var body: some Scene {
         WindowGroup {
             TabView {
-                Tab("发现", systemImage: "music.note.house.fill") {
+                Tab("发现", image: "TabDiscover") {
                     NavigationStack { Discover() }
                 }
-                Tab("私信", systemImage: "bubble.left.and.bubble.right.fill") {
+                Tab("私信", image: "TabInbox") {
                     Inbox()
                 }
-                Tab("我的", systemImage: "person.crop.circle.fill") {
+                Tab("我的", image: "TabLibrary") {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass", role: .prominent) {
+                Tab("搜索", systemImage: "magnifyingglass") {
                     NavigationStack { Search() }
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
-            .tabViewBottomAccessory(isEnabled: player.current != nil) {
+            .tabViewBottomAccessory(isEnabled: player.current != nil && !options) {
                 if let song = player.current {
-                    MiniPlayer(song: song) { expanded = true }
+                    MiniAccessory(song: song) {
+                        if !options { expanded = true }
+                    } options: {
+                        if !expanded { options = true }
+                    }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                            if !expanded && frame.width > 0 && frame.height > 0 { miniFrame = frame }
+                            if !expanded && !options && frame.width > 0 && frame.height > 0 { miniFrame = frame }
                         }
                 }
             }
             .tint(.pink)
-            .allowsHitTesting(!expanded)
-            .accessibilityHidden(expanded)
+            .allowsHitTesting(!expanded && !options)
+            .accessibilityHidden(expanded || options)
             .overlay {
-                if expanded {
+                if options, let song = player.current {
+                    MiniOptions(song: song, source: miniFrame) { openPlayer in
+                        options = false
+                        expanded = openPlayer
+                    }
+                    .transition(.identity)
+                } else if expanded {
                     NowPlaying(miniFrame: miniFrame) { expanded = false }
-                        .environment(\.colorScheme, .dark)
                         .playbackErrors()
                         .transition(.identity)
                 }
             }
-            .onChange(of: player.current?.id) { if player.current == nil { expanded = false } }
+            .onChange(of: player.current?.id) { if player.current == nil { expanded = false; options = false } }
             .playbackErrors(active: !expanded)
             .task { if player.gateway.isEmpty { await player.account.refresh() } }
             .onChange(of: phase) { if phase != .active { player.checkpoint(force: true) } }

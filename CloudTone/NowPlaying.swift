@@ -1,86 +1,5 @@
 import SwiftUI
 
-struct MiniPlayer: View {
-    @Environment(Player.self) private var player
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.24))) private var translation: CGFloat = 0
-    let song: Song
-    let expand: () -> Void
-    @State private var movingRight = false
-
-    private var changeTransition: AnyTransition {
-        if reduced { return .opacity }
-        return .asymmetric(
-            insertion: .move(edge: movingRight ? .leading : .trailing).combined(with: .opacity),
-            removal: .move(edge: movingRight ? .trailing : .leading).combined(with: .opacity))
-    }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Button(action: expand) {
-                ZStack(alignment: .leading) {
-                    HStack(spacing: 10) {
-                        Artwork(url: song.art, radius: 6).frame(width: 36, height: 36)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(song.name).font(.subheadline.weight(.semibold))
-                            Text(song.artist).font(.caption).foregroundStyle(.secondary)
-                        }.lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .id(song.id)
-                    .transition(changeTransition)
-                    .offset(x: reduced ? 0 : translation)
-                }
-                .animation(reduced ? .linear(duration: 0.12) : .smooth(duration: 0.32), value: song.id)
-                .clipped()
-                .contentShape(Rectangle())
-            }
-            Button { player.toggle() } label: {
-                Group {
-                    if player.loading { ProgressView() }
-                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
-                }.frame(width: 40, height: 40)
-            }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
-            if placement != .inline {
-                Button { player.step(1) } label: {
-                    Image(systemName: "forward.fill").frame(width: 40, height: 40)
-                }.accessibilityLabel("下一首")
-            }
-        }.buttonStyle(.plain).padding(.horizontal, 12)
-        .contentShape(Rectangle())
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 16)
-                .updating($translation) { drag, value, _ in
-                    let delta = drag.translation
-                    if abs(delta.width) > abs(delta.height) * 1.5 {
-                        value = max(-74, min(74, delta.width * 0.55))
-                    }
-                }
-                .onChanged { drag in
-                    if abs(drag.translation.width) > 12 { movingRight = drag.translation.width > 0 }
-                }
-                .onEnded { drag in
-                    guard let step = MiniSwipe.step(x: drag.translation.width, y: drag.translation.height) else { return }
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    player.step(step)
-                }
-        )
-        .musicMenu {
-            Button("正在播放", systemImage: "arrow.up.left.and.arrow.down.right") { expand() }
-            Button(player.playing || player.loading ? "暂停" : "播放",
-                   systemImage: player.playing || player.loading ? "pause.fill" : "play.fill") { player.toggle() }
-            Button("上一首", systemImage: "backward.fill") { player.step(-1) }
-            Button("下一首", systemImage: "forward.fill") { player.step(1) }
-            Divider()
-            Button(player.queue.shuffled ? "关闭随机播放" : "随机播放", systemImage: "shuffle") { player.toggleShuffle() }
-            SongActions(song: song)
-        } preview: {
-            MusicPreview(title: song.name, art: song.art, detail: song.artist, icon: "music.note")
-        }
-    }
-}
-
 struct NowPlaying: View {
     private enum Page: String { case cover, lyrics, queue }
     @Environment(Player.self) private var player
@@ -121,7 +40,7 @@ struct NowPlaying: View {
                     .simultaneousGesture(pullGesture(top: geo.safeAreaInsets.top))
             }
             .onAppear {
-                withAnimation(reduced ? .easeOut(duration: 0.16) : .spring(duration: 0.42, bounce: 0.04)) {
+                withAnimation(reduced ? nil : .spring(duration: 0.50, bounce: 0)) {
                     opened = true
                 }
             }
@@ -140,42 +59,27 @@ struct NowPlaying: View {
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.4)) { controlsHidden = true }
             }
             .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { dismiss() }
             .tint(.white)
             .onChange(of: song.id) { scrub = nil; activity &+= 1 }
         }
     }
 
-    // Keep one full-size layout alive throughout the gesture. Only its mask,
-    // scale and center interpolate, so releasing never resets the drag origin.
     private func surface(_ song: Song, geo: GeometryProxy) -> some View {
         let safe = geo.safeAreaInsets
-        let width = geo.size.width + safe.leading + safe.trailing
-        let height = geo.size.height + safe.top + safe.bottom
-        let center = CGPoint(x: width / 2 - safe.leading, y: height / 2 - safe.top)
+        let screen = CGRect(x: -safe.leading, y: -safe.top,
+                            width: geo.size.width + safe.leading + safe.trailing,
+                            height: geo.size.height + safe.top + safe.bottom)
         let origin = geo.frame(in: .global).origin
-        let valid = miniFrame.width > 0 && miniFrame.midY < height && miniFrame.midX < width
-        let end = valid ? CGPoint(x: miniFrame.midX - origin.x, y: miniFrame.midY - origin.y)
-                        : CGPoint(x: center.x, y: geo.size.height - 78)
-        let full = opened || reduced
-        let drag = reduced ? 0 : min(pull * 0.78, height * 0.62)
-        let fraction = min(1, drag / 110)
-        let radius = min(54, width * 0.13) * fraction * (2 - fraction)
-        let scale = full ? 1 - min(0.11, drag / 2300) : 0.92
-        // The blur extends outside the gradient. During a drag the entire
-        // mask must shrink with the content. Only compensate the end target.
-        let maskWidth = full ? width : (valid ? miniFrame.width : width - 40) / scale
-        let maskHeight = full ? height : (valid ? miniFrame.height : 50) / scale
+        let source = miniFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+        let target = source.width > 0 && source.height > 0 && screen.contains(source) ? source :
+            CGRect(x: 20, y: geo.size.height - 104, width: max(1, geo.size.width - 40), height: 50)
         return playerContent(song, size: geo.size)
             .frame(width: geo.size.width, height: geo.size.height)
             .padding(safe)
-            .background { backdrop(song) }
-            .mask {
-                RoundedRectangle(cornerRadius: full ? radius : maskHeight / 2, style: .continuous)
-                    .frame(width: maskWidth, height: maskHeight)
-            }
-            .scaleEffect(scale)
-            .position(x: full ? center.x : end.x, y: full ? center.y + drag : end.y)
-            .opacity(opened ? 1 : 0)
+            .environment(\.colorScheme, .dark)
+            .modifier(PlayerZoom(song: song, screen: screen, mini: target,
+                                 expansion: opened || reduced ? 1 : 0, pull: reduced ? 0 : pull))
     }
 
     private func pullGesture(top: CGFloat) -> some Gesture {
@@ -200,22 +104,11 @@ struct NowPlaying: View {
     private func dismiss() {
         guard !closing else { return }
         closing = true
-        withAnimation(reduced ? .easeOut(duration: 0.16) : .smooth(duration: 0.36), completionCriteria: .removed) {
+        withAnimation(reduced ? nil : .spring(duration: 0.52, bounce: 0), completionCriteria: .removed) {
             opened = false
         } completion: {
             didClose()
         }
-    }
-
-    private func backdrop(_ song: Song) -> some View {
-        ZStack {
-            Color(white: 0.18)
-            Artwork(url: song.art, radius: 0, pixels: 240)
-                .scaleEffect(1.45).blur(radius: 65).id(song.id)
-                .transition(.opacity)
-            LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-        }.animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
     }
 
     private func playerContent(_ song: Song, size: CGSize) -> some View {
@@ -427,6 +320,69 @@ struct NowPlaying: View {
     private func stamp(_ seconds: Double) -> String {
         let value = Int(max(0, seconds))
         return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+// The sheet keeps its layout throughout a drag. The same spring parameter
+// drives the return trip from the release point to the measured accessory.
+private struct PlayerZoom: AnimatableModifier {
+    let song: Song
+    let screen: CGRect
+    let mini: CGRect
+    var expansion: CGFloat
+    var pull: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(expansion, pull) }
+        set { expansion = newValue.first; pull = newValue.second }
+    }
+
+    func body(content: Content) -> some View {
+        let t = min(1, max(0, expansion))
+        let drag = min(max(0, pull * 0.78), screen.height * 0.62)
+        let dragScale = 1 - min(0.11, drag / 2300)
+        let roundness = min(1, drag / 110)
+        let topRadius = min(54, screen.width * 0.13) * roundness * (2 - roundness)
+        let width = mini.width + (screen.width * dragScale - mini.width) * t
+        let height = mini.height + (screen.height * dragScale - mini.height) * t
+        let x = mini.midX + (screen.midX - mini.midX) * t
+        let y = mini.midY + (screen.midY + drag - mini.midY) * t
+        let radius = min(height / 2, topRadius * t + (1 - t) * 54)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return content
+            .scaleEffect(dragScale * (0.33 + 0.67 * t))
+            .frame(width: width, height: height)
+            .background { PlayerBackground(song: song).frame(width: screen.width, height: screen.height) }
+            .overlay {
+                // Swap only the controls inside the capsule at the end of
+                // the travel. The panel itself remains opaque throughout.
+                if t < 0.18 {
+                    MiniPlayer(song: song, compact: mini.width < 300) {}
+                        .frame(width: mini.width, height: mini.height)
+                        .background(.regularMaterial, in: Capsule())
+                        .opacity(1 - t / 0.18)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .clipShape(shape)
+            .position(x: x, y: y)
+    }
+}
+
+private struct PlayerBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    let song: Song
+
+    var body: some View {
+        ZStack {
+            Color(white: 0.18)
+            Artwork(url: song.art, radius: 0, pixels: 240)
+                .scaleEffect(1.45).blur(radius: 65).id(song.id)
+                .transition(.opacity)
+            LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }.animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
     }
 }
 

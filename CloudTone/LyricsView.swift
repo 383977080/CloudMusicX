@@ -40,7 +40,11 @@ private struct SyncedLyrics: View {
     var readingHeight: CGFloat? = nil
     @State private var active: Int?
     @State private var browsing = false
+    @State private var beat: CGFloat = 0
     private let lineSpacing: CGFloat = 23
+    private var rowStride: CGFloat {
+        UIFont.systemFont(ofSize: lyricsSize, weight: .bold).lineHeight + lineSpacing
+    }
     private let maximumBlur: CGFloat = 3.8
     private var blurMargin: CGFloat { ceil(maximumBlur * 4) }
 
@@ -67,7 +71,9 @@ private struct SyncedLyrics: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: lineSpacing) {
                         ForEach(lines.indices, id: \.self) { index in
-                            row(index).id(index)
+                            row(index)
+                                .modifier(LyricRise(beat: beat, distance: index - (active ?? 0), stride: rowStride))
+                                .id(index)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,8 +97,19 @@ private struct SyncedLyrics: View {
                     .frame(height: revealedHeight)
                 }
                 .contentShape(Path(CGRect(x: 0, y: 0, width: area.size.width, height: revealedHeight)))
-                .onChange(of: active, initial: true) {
-                    if !browsing { followLine(proxy, anchor: readingAnchor) }
+                .onChange(of: active, initial: true) { previous, next in
+                    guard !browsing else { return }
+                    if let previous, let next, next == previous + 1, !reduceMotion, preview == nil {
+                        // Short lyric intervals must settle before the next cue.
+                        let interval = next + 1 < lines.count ? lines[next + 1].time - lines[next].time : 1
+                        let duration = min(0.58, max(0.14, interval * 0.8))
+                        withAnimation(.linear(duration: duration)) {
+                            beat += 1
+                            proxy.scrollTo(next, anchor: readingAnchor)
+                        }
+                    } else {
+                        followLine(proxy, anchor: readingAnchor)
+                    }
                 }
                 .onChange(of: readingAnchor) {
                     if !browsing { followLine(proxy, anchor: readingAnchor) }
@@ -115,7 +132,7 @@ private struct SyncedLyrics: View {
     }
 
     private func followLine(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.42)) {
+        withAnimation(reduceMotion || preview != nil ? nil : .spring(duration: 0.43, bounce: 0)) {
             proxy.scrollTo(active ?? 0, anchor: anchor)
         }
     }
@@ -135,8 +152,7 @@ private struct SyncedLyrics: View {
                     TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !player.playing || preview != nil)) { _ in
                         let time = preview ?? player.lyricTime
                         Text(verse.text)
-                            .textRenderer(LyricFill(progress: verse.highlight(at: time, until: end),
-                                                    motion: !reduceMotion, glow: !reduceTransparency))
+                            .textRenderer(LyricFill(progress: verse.highlight(at: time, until: end)))
                     }
                 } else {
                     Text(verse.text).opacity(browsing ? 0.68 : 0.46)
@@ -156,53 +172,54 @@ private struct SyncedLyrics: View {
     }
 }
 
-// Draw in layout order so the leading edge follows wrapped lines and glyph widths.
+// A uniform scroll supplies the travel distance. Offset each row by the
+// difference between linear travel and its own delayed ease-out curve.
+// The correction vanishes at both ends and never changes the scroll anchor.
+private struct LyricRise: AnimatableModifier {
+    var beat: CGFloat
+    let distance: Int
+    let stride: CGFloat
+
+    var animatableData: CGFloat {
+        get { beat }
+        set { beat = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let t = beat - floor(beat)
+        let delay = min(0.22, CGFloat(abs(distance)) * (distance < 0 ? 0.025 : 0.042))
+        let u = max(0, (t - delay) / (1 - delay))
+        let eased = u * u * (3 - 2 * u)
+        return content.offset(y: (t - eased) * stride)
+    }
+}
+
+// A single feathered leading edge advances across glyphs without moving,
+// scaling or blurring their outlines. Wrapped lines retain the same timing.
 private struct LyricFill: TextRenderer {
     let progress: Double
-    let motion: Bool
-    let glow: Bool
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        let dim = 0.46
         var index = 0
         for line in layout {
             for run in line {
                 for glyph in run {
-                    let phase = progress - Double(index)
+                    let amount = progress - Double(index)
                     index += 1
-                    let amount = min(1, max(0, phase))
                     let rect = glyph.typographicBounds.rect
                     var ink = context
-                    if amount == 0 || amount == 1 || rect.width <= 0 {
-                        ink.opacity = amount == 0 ? 0.47 : 1
-                        ink.draw(glyph)
-                        continue
-                    }
-
-                    // The pulse is a pure function of playback time. It settles
-                    // to zero at both word boundaries, including silent gaps.
-                    let pulse = CGFloat(sin(.pi * amount))
-                    if motion {
-                        let scale = 1 + pulse * 0.055
-                        ink.translateBy(x: rect.midX, y: rect.midY - rect.height * 0.075 * pulse)
-                        ink.scaleBy(x: scale, y: scale)
-                        ink.translateBy(x: -rect.midX, y: -rect.midY)
-                    }
-                    var dim = ink
-                    dim.opacity = 0.47
-                    dim.draw(glyph)
-                    let front = rect.minX + rect.width * CGFloat(amount)
-                    let feather = min(7, rect.width * 0.25) * pulse
-                    if glow {
-                        var halo = ink
-                        halo.opacity = 0.85 * Double(pulse)
-                        halo.addFilter(.blur(radius: max(2, rect.height * 0.16)))
-                        halo.draw(glyph)
-                    }
-                    ink.clipToLayer { mask in
-                        mask.fill(Path(rect.insetBy(dx: -1, dy: -2)), with: .linearGradient(
-                            Gradient(colors: [.white, .clear]),
-                            startPoint: CGPoint(x: front - feather, y: rect.midY),
-                            endPoint: CGPoint(x: front + feather, y: rect.midY)))
+                    if amount <= 0 {
+                        ink.opacity = dim
+                    } else if amount < 1 && rect.width > 0 {
+                        let feather = rect.width * 0.44
+                        let front = rect.minX - feather + CGFloat(amount) * (rect.width + 2 * feather)
+                        ink.clipToLayer { mask in
+                            mask.fill(Path(rect.insetBy(dx: -2, dy: -3)), with: .linearGradient(
+                                Gradient(colors: [.white, .white.opacity(dim)]),
+                                startPoint: CGPoint(x: front - feather, y: rect.midY),
+                                endPoint: CGPoint(x: front + feather, y: rect.midY)))
+                        }
                     }
                     ink.draw(glyph)
                 }

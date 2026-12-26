@@ -53,8 +53,8 @@ struct Library: View {
                     Button { showLikes = true } label: {
                         LibraryTile(title: "我喜欢的音乐", art: likes.first?.art, icon: "heart.fill",
                                     color: .pink, count: account.likedIDs?.count ?? likes.count)
+                            .matchedTransitionSource(id: "likes", in: cards)
                     }
-                    .cardOrigin("likes", in: cards)
                     .musicMenu {
                         Button("查看喜欢的音乐", systemImage: "heart") { showLikes = true }
                         if !likes.isEmpty { PlayActions { _ in likes } }
@@ -120,8 +120,7 @@ struct Library: View {
                                count: account.profile == nil ? nil : lists.count)
         Button {
             if account.profile == nil { login = true } else { gallery = created }
-        } label: { tile }
-        .cardOrigin(created, in: cards)
+        } label: { tile.matchedTransitionSource(id: created, in: cards) }
         .musicMenu {
             if account.profile == nil {
                 Button("登录网易云音乐", systemImage: "person.crop.circle") { login = true }

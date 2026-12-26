@@ -95,8 +95,6 @@ struct CoreTests {
         let saved = try JSONEncoder().encode(checkpoint)
         let restored = try JSONDecoder().decode(PlaybackSnapshot.self, from: saved)
         precondition(restored.queue.current == first && restored.resumeTime == 4)
-        precondition(MiniSwipe.step(x: -60, y: 6) == -1 && MiniSwipe.step(x: 60, y: -7) == 1)
-        precondition(MiniSwipe.step(x: 30, y: 0) == nil && MiniSwipe.step(x: 52, y: -60) == nil)
         var edited = queue
         edited.select(next)
         edited.playNext(first)
@@ -109,7 +107,7 @@ struct CoreTests {
         edited.shuffle()
         precondition(edited.songs == [next, extra, first] && edited.current == next)
         precondition(edited.advance(1, automatic: false) && edited.current == extra)
-        print("PASS: mini-player swipe directions, vertical rejection and Play Next in both queue orders")
+        print("PASS: Play Next in both queue orders")
         precondition(PlaybackSnapshot(queue: queue, gateway: "", position: first.seconds).resumeTime == 0)
         precondition(AudioQuality.allCases.map(\.rawValue) == [128000,192000,320000,999000])
         let item = try JSONDecoder().decode(Playlist.self, from: Data(#"{"id":1,"name":"Liked","specialType":5,"userId":42}"#.utf8))

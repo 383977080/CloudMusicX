@@ -129,13 +129,16 @@ struct Discover: View {
                     ForEach(RecommendationKind.allCases, id: \.self) { kind in
                         let card = RecommendationCard(kind: kind, date: date,
                             artwork: kind == .daily ? daily.first?.art : seed?.art)
-                        Button { recommendation = kind } label: { card }
+                        Button { recommendation = kind } label: {
+                            card.matchedTransitionSource(id: kind, in: cards) {
+                                $0.clipShape(.rect(cornerRadius: 17))
+                            }
+                        }
                         .buttonStyle(.plain)
                         .containerRelativeFrame(.horizontal) { width, _ in
                             min(316, width * 0.68)
                         }
                         .contentShape(.interaction, RoundedRectangle(cornerRadius: 17))
-                        .cardOrigin(kind, in: cards)
                         .musicMenu {
                             Button("查看" + kind.rawValue, systemImage: "arrow.right.circle") { recommendation = kind }
                             if kind == .daily {
