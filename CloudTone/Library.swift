@@ -294,7 +294,8 @@ struct SettingsView: View {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             Image("Brand").resizable().frame(width: 92, height: 92)
                 .clipShape(shape)
-                .shadow(color: .red.opacity(0.18), radius: 12, y: 6)
+                .overlay(shape.strokeBorder(.black.opacity(0.06)))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 5)
             Text("CloudMusicX").font(.title2.bold())
         }
         .frame(maxWidth: .infinity)
@@ -382,8 +383,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("关于 CloudMusicX") {
-                    Text("第三方音乐客户端，与网易云音乐无隶属关系。可播放范围由音乐服务和地区授权决定。")
-                    Text("登录后喜欢操作将同步到网易云。")
+                    Text("CloudMusicX是一款第三方网易云音乐，使用原生Swift UI构建，专注于提供简洁流畅的网易云播放与歌词体验")
                 }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)

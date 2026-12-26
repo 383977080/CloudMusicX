@@ -411,7 +411,7 @@ private struct PlayerZoom: AnimatableModifier {
 
     func body(content: Content) -> some View {
         let t = min(1, max(0, expansion))
-        let drag = min(max(0, pull * 0.94), screen.height * 0.68)
+        let drag = min(max(0, pull * 0.94), screen.height * 0.68, max(0, mini.minY - screen.minY))
         let corner = min(54, screen.width * 0.13)
         let top = mini.minY + (screen.minY + drag - mini.minY) * t
         let bottom = mini.maxY + (screen.maxY - mini.maxY) * smooth(t / 0.35) + drag * t

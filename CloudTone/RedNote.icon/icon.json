@@ -1,22 +1,27 @@
 {
   "fill": {
-    "linear-gradient": [
-      "srgb:1.00000,0.25500,0.29500,1.00000",
-      "srgb:0.85500,0.01200,0.12500,1.00000"
-    ]
+    "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "glass": true,
+          "glass": false,
           "image-name": "Notes.svg",
-          "name": "Notes"
+          "name": "Black Acrylic"
         }
       ],
-      "shadow": { "kind": "neutral", "opacity": 0.42 },
-      "translucency": { "enabled": true, "value": 0.18 }
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.28
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
     }
   ],
-  "supported-platforms": { "squares": "shared" }
+  "supported-platforms": {
+    "squares": "shared"
+  }
 }
