@@ -85,10 +85,12 @@ SwiftUI 客户端，目标系统 iOS 27。使用 Xcode 27 打开 CloudTone.xcode
 
 同步策略参考 [Apple Music Like Lyrics 的跳转与连续时间处理](https://github.com/amll-dev/applemusic-like-lyrics/blob/c8766ba32e3dff71ced05764d50afae48ba35417/packages/core/src/lyric-player/base/index.ts#L573-L607)、[LyricsKit 的时间偏移和查行](https://github.com/ddddxxx/LyricsKit/blob/8a61b97cfc853858537e4ff0890d0ba16f20ebc9/Sources/LyricsCore/Lyrics.swift#L124-L149) 和 [Lyricify Lyrics Helper Swift 的 YRC 音节解析](https://github.com/WXRIW/Lyricify-Lyrics-Helper-Swift/blob/4175c5a8cc0077a93bddffe7b4d2582bc60c27a0/Sources/LyricifyLyricsHelper/Parsers/TextParsers.swift#L314-L405)。未引入外部运行库。
 
-底栏展开时搜索与发现、私信、我的同组。上滑时由系统将播放条改为 inline，搜索移动到最右侧。检查滚动恢复、切换搜索和暂停时的布局。
+底栏展开时搜索与发现、私信、我的同组。上滑时由系统将播放条改为 inline，搜索显示在最右侧。检查滚动恢复、切换搜索和暂停时的布局。
 
 ## 1.16 全屏播放与逐行跟随
 
 从常规和最小化播放条分别打开播放器。全屏背景应延伸到屏幕边缘，收起时回到对应的小封面。检查顶部关闭按钮、下拉松手、取消下拉、长按菜单进入和连续开关。覆盖歌词、专辑封面、队列三个页面，检查手动滚动歌词与系统下拉收起是否冲突。
 
 设计参考 [MeloX 的全屏转场](https://github.com/youshen2/MeloX/blob/3ab37b70fd159a54cbf56479831f89bae4bd3e20/MeloX/App/ContentView.swift#L107-L140)、[播放条封面](https://github.com/youshen2/MeloX/blob/3ab37b70fd159a54cbf56479831f89bae4bd3e20/MeloX/Features/Player/MiniPlayer/MiniPlayerView.swift#L14-L23) 和 [歌词动效参数](https://github.com/youshen2/MeloX/blob/3ab37b70fd159a54cbf56479831f89bae4bd3e20/MeloX/Core/Lyrics/AppleMusicLyricsMotionProfile.swift)。使用 SwiftUI 系统缩放和弹簧。高亮继续由 AVPlayer 时间驱动，后续行错时跟随，快句缩短延迟。使用测试时间戳检查长音、换行、快速切换、跳转、减弱动态效果和提高对比度。
+
+缩小时播放键与搜索键在同一横向布局分配宽度，搜索有单独的 48 点点击区域。上滑时检查二者始终分开。测试长歌名截断、点击播放、右侧搜索、从缩小状态展开再收起。

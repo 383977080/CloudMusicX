@@ -8,7 +8,6 @@ struct CloudToneApp: App {
     @State private var selection = Section.discover
     @Namespace private var playback
     @State private var expanded = false
-    @State private var inlinePlayer = false
     // The presentation binding may turn false before interactive dismissal finishes.
     // Keep the underlying menu and alert presenter inactive until onDismiss.
     @State private var playerSession = false
@@ -31,15 +30,17 @@ struct CloudToneApp: App {
                 Tab("我的", image: selection == .library ? "TabLibrarySelected" : "TabLibrary", value: .library) {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass", value: .search, role: inlinePlayer && player.current != nil ? .prominent : nil) {
+                Tab("搜索", systemImage: "magnifyingglass", value: .search) {
                     NavigationStack { Search() }
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
-                    MiniAccessory(song: song, playback: playback, inline: $inlinePlayer, expand: showPlayer)
-                        .allowsHitTesting(!playerSession)
+                    MiniAccessory(song: song, playback: playback, expand: showPlayer) {
+                        selection = .search
+                    }
+                    .allowsHitTesting(!playerSession)
                 }
             }
             .tint(.pink)
@@ -49,7 +50,7 @@ struct CloudToneApp: App {
                     .presentationContentInteraction(.resizes)
                     .navigationTransition(.zoom(sourceID: MiniPlayer.artworkID, in: playback))
             }
-            .onChange(of: player.current?.id) { if player.current == nil { expanded = false; inlinePlayer = false } }
+            .onChange(of: player.current?.id) { if player.current == nil { expanded = false } }
             .playbackErrors(active: !playerSession)
             .task { if player.gateway.isEmpty { await player.account.refresh() } }
             .onChange(of: phase) { if phase != .active { player.checkpoint(force: true) } }

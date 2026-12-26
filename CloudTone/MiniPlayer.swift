@@ -20,7 +20,9 @@ struct MiniPlayer: View {
                     Text(song.name).font(.subheadline.weight(.semibold))
                     Text(song.artist).font(.caption).foregroundStyle(.secondary)
                 }.lineLimit(1)
-                Spacer(minLength: 0)
+                .truncationMode(.tail)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
             }.contentShape(Rectangle())
             .onTapGesture(perform: expand)
             .accessibilityElement(children: .combine)
@@ -30,15 +32,18 @@ struct MiniPlayer: View {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
-                }.frame(width: 40, height: 44)
+                }.frame(width: 44, height: 44)
             }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
+                .accessibilityIdentifier("mini.playPause")
             if !compact {
                 Button { player.step(1) } label: {
-                    Image(systemName: "forward.fill").frame(width: 40, height: 44)
+                    Image(systemName: "forward.fill").frame(width: 44, height: 44)
                 }.accessibilityLabel("下一首")
             }
         }
-        .buttonStyle(.plain).padding(.horizontal, 12)
+        .buttonStyle(.plain)
+        .padding(.leading, compact ? 9 : 12)
+        .padding(.trailing, compact ? 0 : 12)
         .contentShape(Rectangle())
     }
 }
@@ -48,10 +53,34 @@ struct MiniAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let song: Song
     let playback: Namespace.ID
-    @Binding var inline: Bool
     let expand: () -> Void
+    let search: () -> Void
 
     var body: some View {
+        // Keep tab roles stable throughout the system's minimization. Reserve
+        // the trailing hit target in the same layout pass as the compact player.
+        HStack(spacing: 8) {
+            controls
+                .frame(minWidth: 0, maxWidth: .infinity)
+            if placement == .inline {
+                Button(action: search) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 20, weight: .medium))
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.trailing, 4)
+                .fixedSize()
+                .layoutPriority(1)
+                .accessibilityLabel("搜索")
+                .accessibilityIdentifier("mini.search")
+            }
+        }
+    }
+
+    private var controls: some View {
         MiniPlayer(song: song, playback: playback, compact: placement == .inline, expand: expand)
             .contentShape(.contextMenuPreview, Capsule())
             .contextMenu {
@@ -67,9 +96,6 @@ struct MiniAccessory: View {
                     player.toggleShuffle()
                 }
                 SongActions(song: song)
-            }
-            .onChange(of: placement, initial: true) {
-                inline = placement == .inline
             }
     }
 }
