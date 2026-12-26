@@ -160,16 +160,18 @@ struct NowPlaying: View {
         let drag = reduced ? 0 : min(pull * 0.78, height * 0.62)
         let fraction = min(1, drag / 110)
         let radius = min(54, width * 0.13) * fraction * (2 - fraction)
-        let maskWidth = full ? width : (valid ? miniFrame.width : width - 40)
-        let maskHeight = full ? height : (valid ? miniFrame.height : 50)
         let scale = full ? 1 - min(0.11, drag / 2300) : 0.92
+        // The blur extends outside the gradient. During a drag the entire
+        // mask must shrink with the content. Only compensate the end target.
+        let maskWidth = full ? width : (valid ? miniFrame.width : width - 40) / scale
+        let maskHeight = full ? height : (valid ? miniFrame.height : 50) / scale
         return playerContent(song, size: geo.size)
             .frame(width: geo.size.width, height: geo.size.height)
             .padding(safe)
             .background { backdrop(song) }
             .mask {
                 RoundedRectangle(cornerRadius: full ? radius : maskHeight / 2, style: .continuous)
-                    .frame(width: maskWidth / scale, height: maskHeight / scale)
+                    .frame(width: maskWidth, height: maskHeight)
             }
             .scaleEffect(scale)
             .position(x: full ? center.x : end.x, y: full ? center.y + drag : end.y)
