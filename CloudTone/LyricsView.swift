@@ -19,7 +19,9 @@ struct LyricsView: View {
             else if let verses = verses ?? player.cachedLyrics(for: song.id) {
                 if verses.isEmpty { Text("暂无同步歌词").foregroundStyle(.secondary) }
                 else {
-                    SyncedLyrics(lines: verses, preview: preview, immersive: immersive,
+                    let cursor = Verse.Cursor(lines: verses, time: player.displayTime,
+                                              preview: preview, revision: player.seekRevision)
+                    SyncedLyrics(lines: verses, cursor: cursor, preview: preview, immersive: immersive,
                                  readingHeight: readingHeight, opening: opening,
                                  presented: presented, browsing: $browsing)
                 }
@@ -42,6 +44,7 @@ private struct SyncedLyrics: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("lyricsSize") private var lyricsSize = 26.0
     let lines: [Verse]
+    let cursor: Verse.Cursor
     let preview: Double?
     let immersive: Bool
     var readingHeight: CGFloat? = nil
@@ -50,7 +53,7 @@ private struct SyncedLyrics: View {
     @Binding var browsing: Bool
     @State private var layoutReady = false
     @State private var entered = false
-    @State private var active: Int?
+    private var active: Int? { cursor.index }
     private let lineSpacing: CGFloat = 23
     private let maximumBlur: CGFloat = 3.8
     private var blurMargin: CGFloat { ceil(maximumBlur * 4) }
@@ -62,11 +65,6 @@ private struct SyncedLyrics: View {
         let available = max(1, visible - line)
         let top = max(available * 0.105, available * 0.27 - line - lineSpacing)
         return UnitPoint(x: 0.5, y: top / max(1, height - line))
-    }
-
-    private func updateLine() {
-        let current = Verse.current(in: lines, at: preview ?? player.lyricTime)
-        if active != current { active = current }
     }
 
     var body: some View {
@@ -114,7 +112,6 @@ private struct SyncedLyrics: View {
                 .contentShape(Path(CGRect(x: 0, y: 0, width: area.size.width, height: revealedHeight)))
                 .onChange(of: presented && layoutReady, initial: true) {
                     guard presented, layoutReady, !entered else { return }
-                    updateLine()
                     // Set the reading position before the entrance transaction.
                     // Releasing a cancelled dismissal must not replay the entrance.
                     withAnimation(nil) { proxy.scrollTo(active ?? 0, anchor: readingAnchor) }
@@ -123,33 +120,25 @@ private struct SyncedLyrics: View {
                         entered = true
                     }
                 }
-                .onChange(of: active) { previous, next in
-                    guard entered, presented, !browsing else { return }
-                    if let previous, let next, next == previous + 1, !reduceMotion, preview == nil {
-                        // Short lyric intervals must settle before the next cue.
+                .onChange(of: cursor) { previous, current in
+                    guard entered, presented, !browsing || current.revision != previous.revision else { return }
+                    if let next = current.index, current.follows(previous), !reduceMotion {
                         let interval = next + 1 < lines.count ? lines[next + 1].time - lines[next].time : 1
                         let duration = min(0.70, max(0.12, interval * 0.80))
                         withAnimation(.spring(duration: duration, bounce: 0.12)) {
                             proxy.scrollTo(next, anchor: readingAnchor)
                         }
-                    } else if previous == nil {
-                        proxy.scrollTo(next ?? 0, anchor: readingAnchor)
                     } else {
-                        followLine(proxy, anchor: readingAnchor)
+                        withAnimation(nil) { proxy.scrollTo(current.index ?? 0, anchor: readingAnchor) }
+                    }
+                }
+                .onChange(of: presented) {
+                    if presented && entered && !browsing {
+                        withAnimation(nil) { proxy.scrollTo(active ?? 0, anchor: readingAnchor) }
                     }
                 }
                 .onChange(of: readingAnchor) {
                     if entered && !browsing { followLine(proxy, anchor: readingAnchor) }
-                }
-                .onChange(of: preview) { updateLine() }
-                .onChange(of: player.position, initial: true) { updateLine() }
-                .task(id: player.playing) {
-                    updateLine()
-                    guard player.playing else { return }
-                    while !Task.isCancelled {
-                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
-                        updateLine()
-                    }
                 }
             }
         }
@@ -171,17 +160,12 @@ private struct SyncedLyrics: View {
         let radius = current || reduceTransparency || browsing ? 0 : min(maximumBlur, 0.55 + CGFloat(distance) * 0.86)
         return Button {
             player.seek(verse.time)
-            updateLine()
         } label: {
             Group {
                 if current {
                     let end = index + 1 < lines.count ? lines[index+1].time : min(player.duration, verse.time + 6)
-                    TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !player.playing || preview != nil)) { _ in
-                        let time = preview ?? player.lyricTime
-                        Text(verse.text)
-                            .textRenderer(LyricFill(progress: verse.highlight(at: time, until: end),
-                                                    lift: reduceMotion ? 0 : min(1.6, lyricsSize * 0.052)))
-                    }
+                    HighlightedLine(verse: verse, end: end, preview: preview,
+                                    lift: reduceMotion ? 0 : min(1.6, lyricsSize * 0.052))
                 } else {
                     Text(verse.text).opacity(browsing ? 0.68 : 0.46)
                 }
@@ -191,12 +175,26 @@ private struct SyncedLyrics: View {
             .fixedSize(horizontal: false, vertical: true)
             .multilineTextAlignment(.leading)
             .blur(radius: radius)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: current)
+            // Never crossfade the new word mask behind the scroll animation.
+            .animation(current || reduceMotion ? nil : .smooth(duration: 0.24), value: current)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: browsing)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(verse.text)
         .accessibilityHint("跳转至这一行")
+    }
+}
+
+private struct HighlightedLine: View {
+    @Environment(Player.self) private var player
+    let verse: Verse
+    let end: Double
+    let preview: Double?
+    let lift: CGFloat
+
+    var body: some View {
+        let time = preview ?? player.displayTime
+        Text(verse.text).textRenderer(LyricFill(progress: verse.highlight(at: time, until: end), lift: lift))
     }
 }
 

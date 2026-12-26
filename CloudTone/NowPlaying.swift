@@ -47,6 +47,8 @@ struct NowPlaying: View {
             }
             .background { PlayerBackground(song: song).ignoresSafeArea() }
             .background { PlayerVisibility(visible: $visible).allowsHitTesting(false) }
+            .onAppear { player.observeDisplayTime() }
+            .onDisappear { player.stopObservingDisplayTime() }
             .preferredColorScheme(.dark)
             .presentationDragIndicator(.hidden)
             .onChange(of: page) { UserDefaults.standard.set(page.rawValue, forKey: "player.page") }
@@ -247,7 +249,7 @@ struct NowPlaying: View {
     private func controls(_ song: Song) -> some View {
         VStack(spacing: 13) {
             if page == .cover { header(song, compact: false) }
-            timeline
+            TransportTimeline(scrub: $scrub)
             HStack {
                 Button { player.step(-1) } label: { Image(systemName:"backward.fill").frame(maxWidth: .infinity, minHeight: 64) }
                     .accessibilityLabel("上一首")
@@ -279,9 +281,16 @@ struct NowPlaying: View {
         }.accessibilityLabel(title)
     }
 
-    private var timeline: some View {
+}
+
+// Isolate display-rate changes from the sheet, artwork and playback buttons.
+private struct TransportTimeline: View {
+    @Environment(Player.self) private var player
+    @Binding var scrub: Double?
+
+    var body: some View {
         let total = max(1, player.duration)
-        let value = min(scrub ?? player.position, total)
+        let value = min(scrub ?? player.displayTime, total)
         return VStack(spacing: 0) {
             GeometryReader { bar in
                 let width = max(1, bar.size.width)

@@ -280,6 +280,26 @@ struct Verse: Equatable, Sendable {
     let time: Double
     let text: String
 
+    // A seek across one line looks like normal playback unless the player
+    // also supplies a discontinuity token. Never animate a seek as a new cue.
+    struct Cursor: Equatable, Sendable {
+        let index: Int?
+        let revision: Int
+        let scrubbing: Bool
+
+        init(lines: [Verse], time: Double, preview: Double?, revision: Int) {
+            index = Verse.current(in: lines, at: preview ?? time)
+            self.revision = revision
+            scrubbing = preview != nil
+        }
+
+        func follows(_ previous: Self) -> Bool {
+            guard !scrubbing, !previous.scrubbing, revision == previous.revision,
+                  let prior = previous.index, let index else { return false }
+            return index == prior + 1
+        }
+    }
+
     struct Cue: Equatable, Sendable {
         let start: Double
         let end: Double
@@ -324,7 +344,7 @@ struct Verse: Equatable, Sendable {
                 let word = body.substring(with: NSRange(location: lower, length: upper - lower))
                 guard !word.isEmpty, let from = Int(body.substring(with: tag.range(at: 1))),
                       let span = Int(body.substring(with: tag.range(at: 2))) else { continue }
-                guard from >= previous, from >= start - 100, Double(from) <= Double(start) + Double(duration) else {
+                guard from >= previous else {
                     cues.removeAll()
                     break
                 }
@@ -332,7 +352,7 @@ struct Verse: Equatable, Sendable {
                 let onset = Double(from) / 1000
                 // Clamp overlapping intervals before subdividing. Trailing spaces
                 // appear at the boundary and consume no part of the sung word.
-                var end = min(Double(from) + Double(span), Double(start) + Double(duration)) / 1000
+                var end = (Double(from) + Double(span)) / 1000
                 if index + 1 < tags.count, let next = Int(body.substring(with: tags[index+1].range(at: 1))) {
                     end = min(end, Double(next) / 1000)
                 }
@@ -347,7 +367,13 @@ struct Verse: Equatable, Sendable {
                 text += word
             }
             guard !text.trimmingCharacters(in: .whitespaces).isEmpty, text.count == cues.count else { continue }
-            lines.append(Verse(time: Double(start) / 1000, text: text, cues: cues))
+            // Some headers are rounded or late. Accept intersecting ranges
+            // and preserve the absolute syllable onsets, including pickups.
+            let headerStart = Double(start) / 1000
+            let headerEnd = (Double(start) + Double(duration)) / 1000
+            guard let first = cues.first, let last = cues.last,
+                  first.start <= headerEnd, last.end >= headerStart else { continue }
+            lines.append(Verse(time: min(headerStart, first.start), text: text, cues: cues))
         }
         // A metadata-only YRC response must still fall back to LRC.
         guard !lines.isEmpty else { return [] }
@@ -386,13 +412,13 @@ struct Verse: Equatable, Sendable {
         var lines: [Verse] = []
         var offset = 0.0
         for row in input.split(whereSeparator: \.isNewline) {
-            var rest = row[...]
+            var rest = row.drop(while: { $0.isWhitespace || $0 == "\u{feff}" })
             var stamps: [Double] = []
             while rest.first == "[", let end = rest.firstIndex(of: "]") {
                 let tag = rest[rest.index(after: rest.startIndex)..<end].split(separator: ":")
                 rest = rest[rest.index(after: end)...]
                 guard tag.count == 2, let value = Double(tag[1]), value.isFinite else { continue }
-                if tag[0] == "offset" { offset = value / 1000 }
+                if tag[0].lowercased() == "offset" { offset = value / 1000 }
                 else if let minutes = Int(tag[0]) { stamps.append(Double(minutes) * 60 + value) }
             }
             let text = rest.trimmingCharacters(in: .whitespaces)

@@ -60,6 +60,29 @@ struct CoreTests {
         precondition(timing[1].highlight(at: 3.4, until: 4) == 8)
         precondition(Verse.parseYRC(#"{"t":0,"c":[{"tx":"metadata"}]}"#).isEmpty)
         print("PASS: YRC credits, BOM, overlap, whitespace, gaps and zero-length cues")
+        let pickup = Verse.parseYRC("[3200,500](3000,400,0)甲(3400,600,0)乙")
+        precondition(pickup.count == 1 && pickup[0].time == 3)
+        precondition(abs(pickup[0].highlight(at: 3.7, until: 5) - 1.5) < 0.00001)
+        let delayed = Verse.parse("\u{feff}[Offset:-225]\n[00:04.10]测试")
+        precondition(delayed.count == 1 && abs(delayed[0].time - 4.325) < 0.00001)
+        let series = (0..<3600).map { Verse(time: Double($0), text: "测试") }
+        func cursor(_ time: Double, _ revision: Int = 0, preview: Double? = nil) -> Verse.Cursor {
+            Verse.Cursor(lines: series, time: time, preview: preview, revision: revision)
+        }
+        precondition(cursor(1).follows(cursor(0.999)))
+        precondition(!cursor(1, 1).follows(cursor(0.999)))
+        precondition(!cursor(0, preview: 1.2).follows(cursor(0.999)))
+        precondition(!cursor(1).follows(cursor(0.1, preview: 0.8)))
+        precondition(!cursor(55).follows(cursor(14)) && !cursor(11).follows(cursor(12)))
+        // Uneven delivery, repeated samples during stalls and backwards seeks.
+        for second in stride(from: 3599, through: 0, by: -7) {
+            for fraction in [0.0, 0.013, 0.22, 0.22, 0.787, 0.999] {
+                let t = Double(second) + fraction
+                precondition(cursor(t).index == second)
+                precondition(abs(series[second].highlight(at: t, until: Double(second + 1)) - fraction * 2) < 1e-9)
+            }
+        }
+        print("PASS: late YRC headers, signed LRC offsets, hour-long media clock, stalls, scrubbing and precise seeks")
         let mailbox = try JSONDecoder().decode(MailPage<Conversation>.self, from: Data(#"""
         {"code":200,"msgs":[{"fromUser":{"userId":1},"toUser":{"userId":2,"nickname":"演示"},"lastMsg":"{\"msg\":\"测试\"}","newMsgCount":1}]}
         """#.utf8))

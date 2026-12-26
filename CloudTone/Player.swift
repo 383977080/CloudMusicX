@@ -10,6 +10,11 @@ final class Player {
     private(set) var history = Player.read("history")
     private(set) var gateway = UserDefaults.standard.string(forKey: "gateway") ?? ""
     private(set) var position = 0.0
+    // The on-screen transport, active line and word mask all read this sample.
+    private(set) var displayTime = 0.0
+    private(set) var seekRevision = 0
+    @ObservationIgnored private var seeking = false
+    @ObservationIgnored private var displayObserver: Any?
     private(set) var duration = 0.0
     private(set) var playing = false
     private(set) var loading = false
@@ -72,6 +77,7 @@ final class Player {
             queue = state.queue
             duration = song.seconds
             position = state.resumeTime
+            displayTime = position
             restoring = true
         } else if !prefs.bool(forKey: "playbackMigrated"), let last = history.first {
             queue.load(history, startingAt: last)
@@ -231,6 +237,9 @@ final class Player {
         collectionTask = nil
         restoring = false
         generation += 1
+        seeking = false
+        seekRevision &+= 1
+        displayTime = 0
         pending?.cancel()
         coverTask?.cancel()
         cover = nil
@@ -251,6 +260,7 @@ final class Player {
         loading = true
         duration = song.seconds
         position = offset
+        displayTime = offset
         publish()
         let version = generation
         loadArtwork(song, version: version)
@@ -281,6 +291,7 @@ final class Player {
                     guard version == generation, !Task.isCancelled else { return }
                 }
                 loading = false
+                tick()
                 resume()
             } catch {
                 if version == generation && !Task.isCancelled { fail(error.localizedDescription) }
@@ -300,6 +311,7 @@ final class Player {
         if loading { stopItem() }
         audio.pause()
         playing = false
+        tick()
         checkpoint(force: true)
         publish()
     }
@@ -324,27 +336,60 @@ final class Player {
     func seek(_ value: Double) {
         guard value.isFinite, audio.currentItem != nil || restoring else { return }
         ended = false
+        seekRevision &+= 1
+        let request = seekRevision
         position = min(max(value, 0), duration)
+        displayTime = position
         checkpoint(force: true)
         guard !restoring else { return }
-        audio.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        seeking = true
+        // Do not let an in-flight seek or a callback from a replaced item
+        // pull the playhead back to its old time.
+        let target = CMTime(seconds: position, preferredTimescale: 60000)
+        audio.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.seekRevision == request else { return }
+                self.seeking = false
+                self.tick()
+                self.publish()
+            }
+        }
         publish()
     }
 
-    // Only the on-screen lyrics sample the finer media clock. Keep the main
-    // transport and persisted checkpoints on their low-frequency observer.
-    var lyricTime: Double {
-        guard playing, let seconds = audio.currentItem?.currentTime().seconds,
-              seconds.isFinite else { return position }
-        return max(0, seconds)
+    private func sampleTime() {
+        guard !loading, !seeking, !restoring, let item = audio.currentItem,
+              item.status == .readyToPlay else {
+            displayTime = position
+            return
+        }
+        // Sample at delivery, so a busy main queue never replays stale ticks.
+        let time = item.currentTime().seconds
+        if time.isFinite { displayTime = max(0, time) }
+    }
+
+    func observeDisplayTime() {
+        guard displayObserver == nil else { return }
+        sampleTime()
+        displayObserver = audio.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 60), queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sampleTime() }
+        }
+    }
+
+    func stopObservingDisplayTime() {
+        guard let displayObserver else { return }
+        audio.removeTimeObserver(displayObserver)
+        self.displayObserver = nil
     }
 
     private func tick() {
         guard let item = audio.currentItem else { return }
         let total = item.duration.seconds
         if total.isFinite && total > 0 { duration = total }
-        let time = item.currentTime().seconds
-        if time.isFinite { position = max(0, time) }
+        sampleTime()
+        position = displayTime
         if playing { checkpoint() }
     }
 
