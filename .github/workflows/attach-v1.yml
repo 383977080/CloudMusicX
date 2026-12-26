@@ -1,0 +1,33 @@
+name: Attach verified CloudMusicX 1.0.0 files to the release draft
+on:
+  push:
+    branches: [attach-v1-0-0-498448079]
+    paths: ['.github/workflows/attach-v1.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'FFFFNP/CloudMusicX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify target and upload the tested binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: FFFFNP/CloudMusicX
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          release="$api/releases/498448079"
+          head=1947a65ac4829501d8a1230acd676d0c33d43c52
+          gh api "$release" | jq -e --arg sha "$head" '.draft and .tag_name == "v1.0.0" and .target_commitish == $sha and (.assets | length == 0)'
+          gh api "$api/actions/runs/51954546004" | jq -e --arg sha "$head" '.conclusion == "success" and .head_sha == $sha'
+          gh api "$api/actions/artifacts/17915145153/zip" > build.zip
+          echo '506deb30107afdb5a8a18a0e935639607b36df2139778a95b0d07db70bb8dba9  build.zip' | sha256sum --check
+          file=CloudMusicX-1.0.0-unsigned.ipa
+          unzip -p build.zip CloudTone-unsigned.ipa > "$file"
+          echo "4a98853040643b76796e9ceec6b9768793ddc0bfe67784f9768d83052f4029e3  $file" > "$file.sha256"
+          sha256sum --check "$file.sha256"
+          gh release upload v1.0.0 "$file" "$file.sha256" --repo "$GH_REPO"
+          gh api "$release" | jq -e '.draft and (.assets|length == 2) and all(.assets[]; .state == "uploaded")'
