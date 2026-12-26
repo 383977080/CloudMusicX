@@ -76,6 +76,8 @@ final class Player {
 
     @ObservationIgnored private let audio = AVPlayer()
     @ObservationIgnored private var pending: Task<Void, Never>?
+    @ObservationIgnored private var collectionTask: Task<Void, Never>?
+    var collectionError: String?
     @ObservationIgnored private var observation: NSKeyValueObservation?
     @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var events: [NSObjectProtocol] = []
@@ -162,6 +164,34 @@ final class Player {
         start()
     }
 
+    func playNext(_ song: Song) {
+        queue.playNext(song)
+        checkpoint(force: true)
+        publish()
+    }
+
+    func playCollection(shuffled: Bool, load: @escaping (Catalog) async throws -> [Song]) {
+        collectionTask?.cancel()
+        let source = sourceKey
+        collectionError = nil
+        collectionTask = Task {
+            do {
+                let songs = try await load(catalog)
+                guard !Task.isCancelled, source == sourceKey else { return }
+                guard let first = shuffled ? songs.randomElement() : songs.first else {
+                    collectionError = "暂无可播放的歌曲。"
+                    return
+                }
+                collectionTask = nil
+                queue.load(songs, startingAt: first)
+                if shuffled { queue.shuffle() }
+                start()
+            } catch {
+                if !Task.isCancelled && source == sourceKey { collectionError = error.localizedDescription }
+            }
+        }
+    }
+
     func cycleMode() {
         switch queue.mode {
         case .sequential: queue.mode = .repeatAll
@@ -177,6 +207,8 @@ final class Player {
     }
 
     private func stopItem() {
+        collectionTask?.cancel()
+        collectionTask = nil
         restoring = false
         generation += 1
         pending?.cancel()

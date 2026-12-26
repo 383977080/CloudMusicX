@@ -3,6 +3,8 @@ import SwiftUI
 struct MiniPlayer: View {
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.24))) private var translation: CGFloat = 0
     let song: Song
     let expand: () -> Void
 
@@ -14,6 +16,8 @@ struct MiniPlayer: View {
                     Text(song.name).font(.subheadline.weight(.medium)).lineLimit(1)
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
+                    .offset(x: reduced ? 0 : translation)
+                    .clipped()
             }
             Button { player.toggle() } label: {
                 Group {
@@ -27,6 +31,33 @@ struct MiniPlayer: View {
                 }.accessibilityLabel("下一首")
             }
         }.buttonStyle(.plain).padding(.horizontal, 12)
+        .contentShape(Rectangle())
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 16)
+                .updating($translation) { drag, value, _ in
+                    let delta = drag.translation
+                    if abs(delta.width) > abs(delta.height) * 1.5 {
+                        value = max(-48, min(48, delta.width * 0.42))
+                    }
+                }
+                .onEnded { drag in
+                    guard let step = MiniSwipe.step(x: drag.translation.width, y: drag.translation.height) else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    player.step(step)
+                }
+        )
+        .musicMenu {
+            Button("正在播放", systemImage: "arrow.up.left.and.arrow.down.right") { expand() }
+            Button(player.playing || player.loading ? "暂停" : "播放",
+                   systemImage: player.playing || player.loading ? "pause.fill" : "play.fill") { player.toggle() }
+            Button("上一首", systemImage: "backward.fill") { player.step(-1) }
+            Button("下一首", systemImage: "forward.fill") { player.step(1) }
+            Divider()
+            Button(player.queue.shuffled ? "关闭随机播放" : "随机播放", systemImage: "shuffle") { player.toggleShuffle() }
+            SongActions(song: song)
+        } preview: {
+            MusicPreview(title: song.name, art: song.art, detail: song.artist, icon: "music.note")
+        }
     }
 }
 

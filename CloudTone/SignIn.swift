@@ -77,7 +77,7 @@ struct ScanLogin: View {
                 if busy { ProgressView().frame(maxWidth: .infinity) }
                 else { Text(challenge == nil ? "已在网页登录，检查账号" : "继续登录").frame(maxWidth: .infinity) }
             }.buttonStyle(.borderedProminent).controlSize(.large).disabled(busy).padding(.horizontal)
-            Text("云听仅在本机使用网易云登录会话，不读取密码或验证码。")
+            Text("CloudMusicX 仅在本机使用网易云登录会话，不读取密码或验证码。")
                 .font(.caption).foregroundStyle(.secondary).padding(.bottom, 10)
         }
     }

@@ -153,7 +153,7 @@ fileprivate struct NetEase {
         return records.weekData?.compactMap { $0.song?.song } ?? []
     }
 
-    func vip() async throws -> String? {
+    func vip() async throws -> Int? {
         struct Reply: Decodable {
             struct Data: Decodable {
                 struct Plan: Decodable { let vipLevel: Int?; let expireTime: Double? }
@@ -165,7 +165,7 @@ fileprivate struct NetEase {
         let r: Reply = try await call("music-vip-membership/front/vip/info")
         guard let info = r.data, let level = info.redVipLevel ?? info.redVipInfo?.vipLevel, level > 0 else { return nil }
         if let expiry = info.redVipInfo?.expireTime, expiry < Date().timeIntervalSince1970 * 1000 { return nil }
-        return "黑胶 VIP · Lv.\(level)"
+        return level
     }
 }
 
@@ -176,7 +176,7 @@ final class Account {
     private(set) var profile: Profile?
     private(set) var lists: [Playlist] = []
     private(set) var frequent: [Song] = []
-    private(set) var vip: String?
+    private(set) var vip: Int?
     private(set) var likedIDs: Set<Int>?
     private(set) var likedSongs: [Song] = []
     private(set) var likedAdded: [Int: Int64] = [:]

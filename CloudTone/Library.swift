@@ -3,6 +3,35 @@ import CoreImage.CIFilterBuiltins
 
 private let albumColumns = [GridItem(.adaptive(minimum: 132, maximum: 225), spacing: 14, alignment: .top)]
 
+struct ProfileAvatar: View {
+    @Environment(Player.self) private var player
+    let size: CGFloat
+
+    var body: some View {
+        AsyncImage(url: Catalog.secureURL(player.account.profile?.avatarUrl)) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable().scaledToFit().foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(.primary.opacity(0.08)))
+        .accessibilityHidden(true)
+    }
+}
+
+struct ProfileButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { ProfileAvatar(size: 30) }
+            .accessibilityLabel("设置")
+    }
+}
+
 struct Library: View {
     @Environment(Player.self) private var player
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -10,6 +39,8 @@ struct Library: View {
     @State private var login = false
     @State private var confirmLogout = false
     @State private var localFavorites = false
+    @State private var showLikes = false
+    @State private var gallery: Bool?
     private var account: Account { player.account }
     private var likes: [Song] { account.profile == nil ? player.favorites : account.likedSongs }
 
@@ -20,9 +51,15 @@ struct Library: View {
                 if let notice = account.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 let columns = typeSize.isAccessibilitySize ? 1 : 3
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)) {
-                    NavigationLink { LikedMusic() } label: {
+                    Button { showLikes = true } label: {
                         LibraryTile(title: "我喜欢的音乐", art: likes.first?.art, icon: "heart.fill",
                                     color: .pink, count: account.likedIDs?.count ?? likes.count)
+                    }
+                    .musicMenu {
+                        Button("查看喜欢的音乐", systemImage: "heart") { showLikes = true }
+                        if !likes.isEmpty { PlayActions { _ in likes } }
+                    } preview: {
+                        MusicPreview(title: "我喜欢的音乐", art: likes.first?.art, icon: "heart.fill")
                     }
                     collection("自建歌单", created: true, icon: "music.note.list", color: .indigo)
                     collection("收藏歌单", created: false, icon: "bookmark.fill", color: .orange)
@@ -55,7 +92,18 @@ struct Library: View {
         .navigationDestination(isPresented: $localFavorites) {
             TrackList(songs: player.favorites, newestFirst: true).navigationTitle("本地收藏")
         }
-        .toolbar { Button("设置", systemImage: "gearshape") { preferences = true } }
+        .navigationDestination(isPresented: $showLikes) { LikedMusic() }
+        .navigationDestination(item: $gallery) { created in
+            PlaylistGallery(title: created ? "自建歌单" : "收藏歌单", created: created)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink { TrackList(songs: player.history).navigationTitle("最近播放") } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                }.accessibilityLabel("最近播放")
+                ProfileButton { preferences = true }
+            }
+        }
         .refreshable { if player.gateway.isEmpty { await account.refresh() } }
         .sheet(isPresented: $preferences) { SettingsView() }
         .sheet(isPresented: $login) { ScanLogin() }
@@ -68,20 +116,28 @@ struct Library: View {
         let lists = created ? account.created : account.saved
         let tile = LibraryTile(title: title, art: lists.first?.art, icon: icon, color: color,
                                count: account.profile == nil ? nil : lists.count)
-        if account.profile == nil {
-            Button { login = true } label: { tile }
-        } else {
-            NavigationLink { PlaylistGallery(title: title, created: created) } label: { tile }
+        Button {
+            if account.profile == nil { login = true } else { gallery = created }
+        } label: { tile }
+        .musicMenu {
+            if account.profile == nil {
+                Button("登录网易云音乐", systemImage: "person.crop.circle") { login = true }
+            } else {
+                Button("查看" + title, systemImage: icon) { gallery = created }
+                Button("刷新歌单", systemImage: "arrow.clockwise") { Task { await account.refresh() } }
+            }
+        } preview: {
+            MusicPreview(title: title, art: lists.first?.art, icon: icon, color: color)
         }
     }
 
     private var accountRow: some View {
         HStack(spacing: 10) {
             if let user = account.profile {
-                Artwork(url: Catalog.secureURL(user.avatarUrl), radius: 22).frame(width: 44, height: 44)
+                ProfileAvatar(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(user.nickname).font(.headline)
-                    Text(account.vip ?? ((user.vipType ?? 0) > 0 ? "VIP 会员" : "网易云音乐"))
+                    Text(account.vip.map { "黑胶 VIP · Lv." + String($0) } ?? ((user.vipType ?? 0) > 0 ? "VIP 会员" : "网易云音乐"))
                         .font(.subheadline).foregroundStyle(.pink)
                 }.lineLimit(1)
                 if account.busy { ProgressView() }
@@ -89,9 +145,6 @@ struct Library: View {
                 Button("登录网易云音乐", systemImage: "qrcode") { login = true }.font(.headline)
             }
             Spacer(minLength: 0)
-            NavigationLink { TrackList(songs: player.history).navigationTitle("最近播放") } label: {
-                Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
-            }.accessibilityLabel("最近播放")
             Menu {
                 if account.profile == nil || !player.favorites.isEmpty {
                     Button("本地收藏", systemImage: "star.fill") { localFavorites = true }
@@ -119,6 +172,17 @@ struct Library: View {
                         Text(item.song.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }.buttonStyle(.plain)
+                .contentShape(Rectangle())
+                .musicMenu {
+                    PlayActions { try await $0.album(for: item.song).songs }
+                    if let id = item.song.albumID {
+                        ShareLink(item: URL(string: "https://music.163.com/album?id=\(id)")!) {
+                            Label("分享专辑", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                } preview: {
+                    MusicPreview(title: item.title, art: item.song.art, detail: item.song.artist)
+                }
             }
         }
     }
@@ -187,6 +251,7 @@ private struct LibraryTile: View {
             }
         }
         .multilineTextAlignment(.leading)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -231,7 +296,7 @@ private struct PlaylistGallery: View {
                                     Text(list.name).lineLimit(2).multilineTextAlignment(.leading)
                                     Text("\(list.trackCount ?? 0) 首").font(.subheadline).foregroundStyle(.secondary)
                                 }
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).playlistMenu(list)
                         }
                     }.padding(20)
                 }
@@ -249,12 +314,61 @@ struct SettingsView: View {
     @State private var quality = AudioQuality.high.rawValue
     @State private var address = ""
     @State private var checking = false
+    @State private var login = false
     @State private var failure: String?
     private var trimmed: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var identity: some View {
+        VStack(spacing: 12) {
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            Image("Brand").resizable().frame(width: 92, height: 92)
+                .clipShape(shape)
+                .overlay { Color.clear.glassEffect(.clear, in: shape) }
+                .shadow(color: .red.opacity(0.18), radius: 12, y: 6)
+            Text("CloudMusicX").font(.title2.bold())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .listRowBackground(Color.clear)
+    }
+
+    private var accountInfo: some View {
+        Section("网易云音乐账号") {
+            if let user = player.account.profile {
+                HStack(spacing: 14) {
+                    ProfileAvatar(size: 52)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(user.nickname).font(.headline)
+                        Text("ID " + String(user.userId)).font(.subheadline).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                LabeledContent("黑胶 VIP 等级") {
+                    if let vip = player.account.vip {
+                        Text("Lv." + String(vip))
+                            .fontWeight(.semibold).foregroundStyle(.pink)
+                    } else if player.account.busy {
+                        ProgressView()
+                    } else {
+                        Text(user.vipType == 0 ? "未开通" : "暂无等级信息")
+                    }
+                }
+            } else {
+                Button { login = true } label: {
+                    HStack(spacing: 12) {
+                        ProfileAvatar(size: 38)
+                        Text("登录网易云音乐")
+                    }
+                }.disabled(checking)
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                identity
+                accountInfo
                 Section("歌词") {
                     Text("听见每一个音符").font(.system(size: fontSize, weight: .bold))
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
@@ -288,12 +402,14 @@ struct SettingsView: View {
                 footer: {
                     Text("留空使用网易云音乐公开接口。也可填写你信任的 NeteaseCloudMusicApi 兼容服务 HTTPS 根地址。搜索词和曲目编号会发送给该服务。切换服务将停止播放。登录时请先退出账号再更换服务。")
                 }
-                Section("关于云听") {
+                Section("关于 CloudMusicX") {
                     Text("第三方音乐客户端，与网易云音乐无隶属关系。可播放范围由音乐服务和地区授权决定。")
                     Text("登录后喜欢操作将同步到网易云。自定义服务仅支持访客模式。")
                 }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $login) { ScanLogin() }
+            .onChange(of: player.gateway) { address = player.gateway }
             .onAppear { address = player.gateway; fontSize = savedSize; quality = savedQuality }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(checking) }

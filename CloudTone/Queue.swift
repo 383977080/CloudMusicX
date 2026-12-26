@@ -39,6 +39,19 @@ struct PlayQueue: Codable {
     }
     var current: Song? { songs.indices.contains(index) ? songs[index] : nil }
 
+    mutating func playNext(_ song: Song) {
+        guard let current, current.id != song.id else { return }
+        func inserting(in list: [Song]) -> [Song] {
+            var result = list.filter { $0.id != song.id }
+            guard let i = result.firstIndex(where: { $0.id == current.id }) else { return list }
+            result.insert(song, at: i + 1)
+            return result
+        }
+        songs = inserting(in: songs)
+        original = original.map(inserting)
+        select(current)
+    }
+
     mutating func load(_ list: [Song], startingAt song: Song) {
         original = nil
         var ids = Set<Int>()
@@ -54,6 +67,13 @@ struct PlayQueue: Codable {
         if automatic && mode == .sequential && !songs.indices.contains(next) { return false }
         index = (next + songs.count) % songs.count
         return true
+    }
+}
+
+enum MiniSwipe {
+    static func step(x: CGFloat, y: CGFloat) -> Int? {
+        guard abs(x) >= 42, abs(x) > 1.5 * abs(y) else { return nil }
+        return x < 0 ? -1 : 1
     }
 }
 

@@ -6,8 +6,9 @@ struct Discover: View {
     @State private var playlists: [Playlist] = []
     @State private var chart: [Song] = []
     @State private var failure: String?
-    @State private var loading = true
     @State private var login = false
+    @State private var preferences = false
+    @State private var recommendation: RecommendationKind?
     @State private var reload = 0
     @State private var category = "全部"
     @State private var date = Date.now
@@ -65,6 +66,15 @@ struct Discover: View {
             }.padding(.bottom, 24)
         }
         .navigationTitle("发现")
+        .navigationDestination(item: $recommendation) { kind in
+            RecommendationPage(kind: kind, seed: seed, initialDaily: daily)
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ProfileButton { preferences = true }
+            }
+        }
+        .sheet(isPresented: $preferences) { SettingsView() }
         .sheet(isPresented: $login) { ScanLogin() }
         .task(id: identity) { await refresh() }
         .task(id: "\(identity)|\(category)") { await explore() }
@@ -79,14 +89,12 @@ struct Discover: View {
     private func refresh() async {
         sequence += 1
         let version = sequence
-        loading = true
         let catalog = player.catalog
         async let recommendations = try? catalog.daily()
         async let hits = try? catalog.tracks(3778678)
         let value = await recommendations
         guard !Task.isCancelled, sequence == version else { return }
         daily = value ?? []
-        loading = false
         let result = await hits
         guard !Task.isCancelled, sequence == version else { return }
         chart = result ?? []
@@ -117,17 +125,34 @@ struct Discover: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
                     ForEach(RecommendationKind.allCases, id: \.self) { kind in
-                        NavigationLink {
-                            RecommendationPage(kind: kind, seed: seed, initialDaily: daily)
-                        } label: {
-                            RecommendationCard(kind: kind, date: date,
-                                               artwork: kind == .daily ? daily.first?.art : seed?.art)
-                        }
+                        let card = RecommendationCard(kind: kind, date: date,
+                            artwork: kind == .daily ? daily.first?.art : seed?.art)
+                        Button { recommendation = kind } label: { card }
                         .buttonStyle(.plain)
                         .containerRelativeFrame(.horizontal) { width, _ in
                             min(316, width * 0.68)
                         }
-                        .disabled(kind != .daily && seed == nil && loading)
+                        .contentShape(.interaction, RoundedRectangle(cornerRadius: 17))
+                        .musicMenu {
+                            Button("查看" + kind.rawValue, systemImage: "arrow.right.circle") { recommendation = kind }
+                            if kind == .daily {
+                                PlayActions { catalog in
+                                    if !daily.isEmpty { return daily }
+                                    return try await catalog.daily()
+                                }
+                            } else if let seed {
+                                if kind == .songs {
+                                    PlayActions { try await $0.similar(to: seed) }
+                                } else if let artistID = seed.artistID {
+                                    Button("播放歌手热门歌曲", systemImage: "play.fill") {
+                                        player.playCollection(shuffled: false) { try await $0.popularSongs(by: artistID) }
+                                    }
+                                }
+                                Button("播放参考歌曲", systemImage: "music.note") { player.play(seed, in: [seed]) }
+                            }
+                        } preview: {
+                            card.frame(width: 190, height: 190 * 4 / 3)
+                        }
                     }
                 }.scrollTargetLayout()
             }
@@ -143,7 +168,7 @@ struct Discover: View {
                 Artwork(url: list.art, radius: 13, pixels: 500).aspectRatio(1, contentMode: .fit)
                 Text(list.name).lineLimit(2).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).playlistMenu(list)
     }
 
     private func shelves(_ title: String, _ items: [Playlist]) -> some View {

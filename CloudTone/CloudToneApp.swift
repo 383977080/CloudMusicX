@@ -44,7 +44,11 @@ private struct PlaybackErrors: ViewModifier {
     var active: Bool
 
     func body(content: Content) -> some View {
-        content.alert("喜欢列表", isPresented: Binding(
+        content.alert("无法载入歌曲", isPresented: Binding(
+            get: { active && player.collectionError != nil },
+            set: { if !$0 { player.collectionError = nil } }
+        )) { Button("好") {} } message: { Text(player.collectionError ?? "") }
+        .alert("喜欢列表", isPresented: Binding(
             get: { active && player.account.likeError != nil },
             set: { if !$0 { player.account.likeError = nil } }
         )) { Button("好") {} } message: { Text(player.account.likeError ?? "") }
@@ -126,6 +130,18 @@ struct SongRow: View {
                 .accessibilityLabel(player.liked(song) ? "取消收藏" : "收藏")
         }
         .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .musicMenu {
+            Button("播放", systemImage: "play.fill") { player.play(song, in: songs) }
+            if player.current != nil && !selected {
+                Button("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                    player.playNext(song)
+                }
+            }
+            SongActions(song: song)
+        } preview: {
+            MusicPreview(title: song.name, art: song.art, detail: song.artist, icon: "music.note")
+        }
     }
 }
 

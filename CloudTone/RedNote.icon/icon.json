@@ -1,0 +1,22 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:1.00000,0.25500,0.29500,1.00000",
+      "srgb:0.85500,0.01200,0.12500,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "Notes.svg",
+          "name": "Notes"
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.42 },
+      "translucency": { "enabled": true, "value": 0.18 }
+    }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}
