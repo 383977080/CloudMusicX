@@ -84,7 +84,11 @@ struct MiniPlayer: View {
 struct NowPlaying: View {
     private enum Page: String { case cover, lyrics, queue }
     @Environment(Player.self) private var player
-    @Environment(\.dismiss) private var dismiss
+    let miniFrame: CGRect
+    let didClose: () -> Void
+    @State private var opened = false
+    @State private var closing = false
+    @State private var pull: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage("player.page") private var page = Page.cover
@@ -113,11 +117,16 @@ struct NowPlaying: View {
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
-                // The system zoom owns interactive dismissal and its rounded
-                // outline. Keep a single stable layout for the entire gesture.
-                playerContent(song, size: geo.size)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .background { backdrop(song).ignoresSafeArea() }
+                surface(song, geo: geo)
+                    .simultaneousGesture(pullGesture(top: geo.safeAreaInsets.top))
+            }
+            .onAppear {
+                withAnimation(reduced ? .easeOut(duration: 0.16) : .spring(duration: 0.42, bounce: 0.04)) {
+                    opened = true
+                }
+            }
+            .onChange(of: dragging) {
+                if !dragging && !closing && pull > 0 { rebound() }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { reveal() })
@@ -130,9 +139,69 @@ struct NowPlaying: View {
                 guard !Task.isCancelled, token == idleKey else { return }
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.4)) { controlsHidden = true }
             }
-            .preferredColorScheme(.dark)
+            .accessibilityAddTraits(.isModal)
             .tint(.white)
             .onChange(of: song.id) { scrub = nil; activity &+= 1 }
+        }
+    }
+
+    // Keep one full-size layout alive throughout the gesture. Only its mask,
+    // scale and center interpolate, so releasing never resets the drag origin.
+    private func surface(_ song: Song, geo: GeometryProxy) -> some View {
+        let safe = geo.safeAreaInsets
+        let width = geo.size.width + safe.leading + safe.trailing
+        let height = geo.size.height + safe.top + safe.bottom
+        let center = CGPoint(x: width / 2 - safe.leading, y: height / 2 - safe.top)
+        let origin = geo.frame(in: .global).origin
+        let valid = miniFrame.width > 0 && miniFrame.midY < height && miniFrame.midX < width
+        let end = valid ? CGPoint(x: miniFrame.midX - origin.x, y: miniFrame.midY - origin.y)
+                        : CGPoint(x: center.x, y: geo.size.height - 78)
+        let full = opened || reduced
+        let drag = reduced ? 0 : min(pull * 0.78, height * 0.62)
+        let fraction = min(1, drag / 110)
+        let radius = min(54, width * 0.13) * fraction * (2 - fraction)
+        let maskWidth = full ? width : (valid ? miniFrame.width : width - 40)
+        let maskHeight = full ? height : (valid ? miniFrame.height : 50)
+        let scale = full ? 1 - min(0.11, drag / 2300) : 0.92
+        return playerContent(song, size: geo.size)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .padding(safe)
+            .background { backdrop(song) }
+            .mask {
+                RoundedRectangle(cornerRadius: full ? radius : maskHeight / 2, style: .continuous)
+                    .frame(width: maskWidth / scale, height: maskHeight / scale)
+            }
+            .scaleEffect(scale)
+            .position(x: full ? center.x : end.x, y: full ? center.y + drag : end.y)
+            .opacity(opened ? 1 : 0)
+    }
+
+    private func pullGesture(top: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .onChanged { value in
+                guard !closing, page == .cover || value.startLocation.y <= top + 60 else { return }
+                let delta = value.translation
+                if pull > 0 || delta.height > abs(delta.width) * 1.45 { pull = max(0, delta.height) }
+            }
+            .onEnded { value in
+                guard pull > 0, !closing else { return }
+                if pull > 140 || (pull > 35 && value.predictedEndTranslation.height > 185) {
+                    dismiss()
+                } else { rebound() }
+            }
+    }
+
+    private func rebound() {
+        withAnimation(reduced ? nil : .spring(duration: 0.34, bounce: 0.04)) { pull = 0 }
+    }
+
+    private func dismiss() {
+        guard !closing else { return }
+        closing = true
+        withAnimation(reduced ? .easeOut(duration: 0.16) : .smooth(duration: 0.36), completionCriteria: .removed) {
+            opened = false
+        } completion: {
+            didClose()
         }
     }
 

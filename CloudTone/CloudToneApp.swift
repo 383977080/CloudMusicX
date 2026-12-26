@@ -4,7 +4,7 @@ import SwiftUI
 struct CloudToneApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var player = Player()
-    @Namespace private var transition
+    @State private var miniFrame = CGRect.zero
     @State private var expanded = false
 
     var body: some Scene {
@@ -19,7 +19,7 @@ struct CloudToneApp: App {
                 Tab("我的", systemImage: "person.crop.circle.fill") {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass", role: .search) {
+                Tab("搜索", systemImage: "magnifyingglass", role: .prominent) {
                     NavigationStack { Search() }
                 }
             }
@@ -27,13 +27,23 @@ struct CloudToneApp: App {
             .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
                     MiniPlayer(song: song) { expanded = true }
-                        .matchedTransitionSource(id: "playing", in: transition)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            if !expanded && frame.width > 0 && frame.height > 0 { miniFrame = frame }
+                        }
                 }
             }
             .tint(.pink)
-            .fullScreenCover(isPresented: $expanded) {
-                NowPlaying().playbackErrors().navigationTransition(.zoom(sourceID: "playing", in: transition))
+            .allowsHitTesting(!expanded)
+            .accessibilityHidden(expanded)
+            .overlay {
+                if expanded {
+                    NowPlaying(miniFrame: miniFrame) { expanded = false }
+                        .environment(\.colorScheme, .dark)
+                        .playbackErrors()
+                        .transition(.identity)
+                }
             }
+            .onChange(of: player.current?.id) { if player.current == nil { expanded = false } }
             .playbackErrors(active: !expanded)
             .task { if player.gateway.isEmpty { await player.account.refresh() } }
             .onChange(of: phase) { if phase != .active { player.checkpoint(force: true) } }
