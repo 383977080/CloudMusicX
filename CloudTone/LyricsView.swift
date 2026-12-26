@@ -7,6 +7,8 @@ struct LyricsView: View {
     let immersive: Bool
     var readingHeight: CGFloat? = nil
     let opening: Bool
+    let presented: Bool
+    @Binding var browsing: Bool
     @State private var verses: [Verse]?
     @State private var failure: String?
     @State private var retry = 0
@@ -16,7 +18,11 @@ struct LyricsView: View {
             if let failure { RetryPanel(message: failure) { retry += 1 } }
             else if let verses = verses ?? player.cachedLyrics(for: song.id) {
                 if verses.isEmpty { Text("暂无同步歌词").foregroundStyle(.secondary) }
-                else { SyncedLyrics(lines: verses, preview: preview, immersive: immersive, readingHeight: readingHeight, opening: opening) }
+                else {
+                    SyncedLyrics(lines: verses, preview: preview, immersive: immersive,
+                                 readingHeight: readingHeight, opening: opening,
+                                 presented: presented, browsing: $browsing)
+                }
             } else { ProgressView() }
         }
         .task(id: retry) {
@@ -40,14 +46,12 @@ private struct SyncedLyrics: View {
     let immersive: Bool
     var readingHeight: CGFloat? = nil
     let opening: Bool
-    @State private var entrance: CGFloat = 0
+    let presented: Bool
+    @Binding var browsing: Bool
+    @State private var layoutReady = false
+    @State private var entered = false
     @State private var active: Int?
-    @State private var browsing = false
-    @State private var beat: CGFloat = 0
     private let lineSpacing: CGFloat = 23
-    private var rowStride: CGFloat {
-        UIFont.systemFont(ofSize: lyricsSize, weight: .bold).lineHeight + lineSpacing
-    }
     private let maximumBlur: CGFloat = 3.8
     private var blurMargin: CGFloat { ceil(maximumBlur * 4) }
 
@@ -75,9 +79,6 @@ private struct SyncedLyrics: View {
                     LazyVStack(alignment: .leading, spacing: lineSpacing) {
                         ForEach(lines.indices, id: \.self) { index in
                             row(index)
-                                .modifier(LyricRise(beat: beat, entrance: reduceMotion || browsing || preview != nil ? 1 : entrance,
-                                                   distance: index - (active ?? 0), stride: rowStride,
-                                                   travel: visible * (opening ? 0.68 : 0.25)))
                                 .id(index)
                         }
                     }
@@ -91,6 +92,15 @@ private struct SyncedLyrics: View {
                 .onScrollPhaseChange { _, phase in
                     browsing = phase == .tracking || phase == .interacting || phase == .decelerating
                 }
+                // Animate the viewport once, not each lazy row. A late network
+                // response and a cache hit both wait for the same two signals.
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.containerSize.height > 0 && geometry.contentSize.height > 0
+                } action: { _, ready in
+                    layoutReady = ready
+                }
+                .offset(y: entered || reduceMotion ? 0 : visible * (opening ? 0.60 : 0.25))
+                .opacity(entered || reduceMotion ? 1 : 0)
                 .mask(alignment: .top) {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
@@ -102,21 +112,24 @@ private struct SyncedLyrics: View {
                     .frame(height: revealedHeight)
                 }
                 .contentShape(Path(CGRect(x: 0, y: 0, width: area.size.width, height: revealedHeight)))
-                .onAppear {
+                .onChange(of: presented && layoutReady, initial: true) {
+                    guard presented, layoutReady, !entered else { return }
                     updateLine()
-                    proxy.scrollTo(active ?? 0, anchor: readingAnchor)
-                    withAnimation(reduceMotion ? nil : .linear(duration: opening ? 0.83 : 0.54)) {
-                        entrance = 1
+                    // Set the reading position before the entrance transaction.
+                    // Releasing a cancelled dismissal must not replay the entrance.
+                    withAnimation(nil) { proxy.scrollTo(active ?? 0, anchor: readingAnchor) }
+                    let motion = Animation.spring(duration: opening ? 0.98 : 0.60, bounce: 0.14)
+                    withAnimation(reduceMotion || browsing || preview != nil ? nil : motion) {
+                        entered = true
                     }
                 }
                 .onChange(of: active) { previous, next in
-                    guard !browsing else { return }
+                    guard entered, presented, !browsing else { return }
                     if let previous, let next, next == previous + 1, !reduceMotion, preview == nil {
                         // Short lyric intervals must settle before the next cue.
                         let interval = next + 1 < lines.count ? lines[next + 1].time - lines[next].time : 1
-                        let duration = min(0.61, max(0.12, interval * 0.80))
-                        withAnimation(.linear(duration: duration)) {
-                            beat += 1
+                        let duration = min(0.70, max(0.12, interval * 0.80))
+                        withAnimation(.spring(duration: duration, bounce: 0.12)) {
                             proxy.scrollTo(next, anchor: readingAnchor)
                         }
                     } else if previous == nil {
@@ -126,7 +139,7 @@ private struct SyncedLyrics: View {
                     }
                 }
                 .onChange(of: readingAnchor) {
-                    if !browsing { followLine(proxy, anchor: readingAnchor) }
+                    if entered && !browsing { followLine(proxy, anchor: readingAnchor) }
                 }
                 .onChange(of: preview) { updateLine() }
                 .onChange(of: player.position, initial: true) { updateLine() }
@@ -146,7 +159,7 @@ private struct SyncedLyrics: View {
     }
 
     private func followLine(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
-        withAnimation(reduceMotion || preview != nil ? nil : .spring(duration: 0.43, bounce: 0)) {
+        withAnimation(reduceMotion || preview != nil ? nil : .smooth) {
             proxy.scrollTo(active ?? 0, anchor: anchor)
         }
     }
@@ -187,36 +200,6 @@ private struct SyncedLyrics: View {
     }
 }
 
-// The scroll view handles wrapping and hit testing. Each visible row adds
-// a delayed push with a small overshoot, then lands on the exact scroll anchor.
-private struct LyricRise: AnimatableModifier {
-    var beat: CGFloat
-    var entrance: CGFloat
-    let distance: Int
-    let stride: CGFloat
-    let travel: CGFloat
-
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { .init(beat, entrance) }
-        set { beat = newValue.first; entrance = newValue.second }
-    }
-
-    private func push(_ phase: CGFloat, delay: CGFloat, bounce: CGFloat) -> CGFloat {
-        let u = min(1, max(0, (phase - delay) / (1 - delay)))
-        let v = u * u * (2 - u) - 1
-        return 1 + v * v * ((1 + bounce) * v + bounce)
-    }
-
-    func body(content: Content) -> some View {
-        let t = beat - floor(beat)
-        let delay = min(0.24, CGFloat(abs(distance)) * (distance < 0 ? 0.02 : 0.048))
-        let rise = push(t, delay: delay, bounce: 1.12)
-        let entry = push(entrance, delay: 0.14 + delay * 0.68, bounce: 0.65)
-        return content.offset(y: (t - rise) * stride + (1 - entry) * travel)
-            .opacity(Double(min(1, max(0, entry * 2.6))))
-    }
-}
-
 // Move ink only, preserving baselines for line breaking and scroll targeting.
 private struct LyricFill: TextRenderer {
     let progress: Double
@@ -233,8 +216,8 @@ private struct LyricFill: TextRenderer {
                     let rect = glyph.typographicBounds.rect
                     var ink = context
                     if amount > 0, lift > 0 {
-                        let u = CGFloat(min(1, amount))
-                        ink.translateBy(x: 0, y: -lift * u * u * (3 - 2 * u))
+                        let u = UnitCurve.easeInOut.value(at: min(1, amount))
+                        ink.translateBy(x: 0, y: -lift * CGFloat(u))
                     }
                     if amount <= 0 {
                         ink.opacity = dim

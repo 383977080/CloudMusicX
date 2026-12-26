@@ -3,11 +3,8 @@ import SwiftUI
 struct NowPlaying: View {
     private enum Page: String { case cover, lyrics, queue }
     @Environment(Player.self) private var player
-    let miniFrame: CGRect
-    let didClose: () -> Void
-    @State private var opened = false
-    @State private var closing = false
-    @State private var pull: CGFloat = 0
+    @Environment(\.dismiss) private var dismiss
+    @State private var visible = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var page = Page(rawValue: UserDefaults.standard.string(forKey: "player.page") ?? "") ?? .cover
@@ -25,11 +22,11 @@ struct NowPlaying: View {
     @State private var controlsHidden = false
     @State private var activity = 0
     @State private var choosingRoute = false
-    @GestureState private var dragging = false
+    @State private var browsingLyrics = false
 
     private var immersive: Bool { page == .lyrics && controlsHidden && !voiceOver }
     private var idleKey: Int? {
-        guard page == .lyrics, !immersive, !voiceOver, !dragging,
+        guard visible, page == .lyrics, !immersive, !voiceOver, !browsingLyrics,
               scrub == nil, !choosingRoute, destination == nil else { return nil }
         return activity
     }
@@ -38,7 +35,7 @@ struct NowPlaying: View {
         guard page == .lyrics else { return }
         activity &+= 1
         if controlsHidden {
-            withAnimation(reduced ? nil : .spring(duration: 0.35, bounce: 0.04)) { controlsHidden = false }
+            withAnimation(reduced ? nil : .smooth) { controlsHidden = false }
         }
     }
 
@@ -46,14 +43,12 @@ struct NowPlaying: View {
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
-                surface(song, geo: geo)
-                    .simultaneousGesture(pullGesture(top: geo.safeAreaInsets.top))
+                playerContent(song, size: geo.size)
             }
-            .onAppear {
-                withAnimation(reduced ? nil : .timingCurve(0.18, 0.80, 0.23, 1, duration: 0.46)) {
-                    opened = true
-                }
-            }
+            .background { PlayerBackground(song: song).ignoresSafeArea() }
+            .background { PlayerVisibility(visible: $visible).allowsHitTesting(false) }
+            .preferredColorScheme(.dark)
+            .presentationDragIndicator(.hidden)
             .onChange(of: page) { UserDefaults.standard.set(page.rawValue, forKey: "player.page") }
             .sheet(item: $destination) { target in
                 NavigationStack {
@@ -71,70 +66,15 @@ struct NowPlaying: View {
                     }
                 }.tint(.pink)
             }
-            .onChange(of: dragging) {
-                if !dragging && !closing && pull > 0 { rebound() }
-            }
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { reveal() })
-            .simultaneousGesture(DragGesture(minimumDistance: 3).updating($dragging) { _, value, _ in
-                value = true
-            })
+            .playbackErrors(active: visible && destination == nil && !choosingRoute)
             .task(id: idleKey) {
                 guard let token = idleKey else { return }
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 guard !Task.isCancelled, token == idleKey else { return }
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.4)) { controlsHidden = true }
             }
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape) { dismiss() }
             .tint(.white)
-            .onChange(of: song.id) { scrub = nil; activity &+= 1 }
-        }
-    }
-
-    private func surface(_ song: Song, geo: GeometryProxy) -> some View {
-        let safe = geo.safeAreaInsets
-        let screen = CGRect(x: -safe.leading, y: -safe.top,
-                            width: geo.size.width + safe.leading + safe.trailing,
-                            height: geo.size.height + safe.top + safe.bottom)
-        let origin = geo.frame(in: .global).origin
-        let source = miniFrame.offsetBy(dx: -origin.x, dy: -origin.y)
-        let target = source.width > 0 && source.height > 0 && screen.contains(source) ? source :
-            CGRect(x: 20, y: geo.size.height - 104, width: max(1, geo.size.width - 40), height: 50)
-        return playerContent(song, size: geo.size)
-            .frame(width: geo.size.width, height: geo.size.height)
-            .padding(safe)
-            .environment(\.colorScheme, .dark)
-            .modifier(PlayerZoom(song: song, screen: screen, mini: target,
-                                 expansion: opened || reduced ? 1 : 0, pull: reduced ? 0 : pull))
-    }
-
-    private func pullGesture(top: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .global)
-            .onChanged { value in
-                guard !closing, page == .cover || value.startLocation.y <= top + 92 else { return }
-                let delta = value.translation
-                if pull > 0 || delta.height > abs(delta.width) * 1.45 { pull = max(0, delta.height) }
-            }
-            .onEnded { value in
-                guard pull > 0, !closing else { return }
-                if pull > 140 || (pull > 35 && value.predictedEndTranslation.height > 185) {
-                    dismiss()
-                } else { rebound() }
-            }
-    }
-
-    private func rebound() {
-        withAnimation(reduced ? nil : .spring(duration: 0.34, bounce: 0.04)) { pull = 0 }
-    }
-
-    private func dismiss() {
-        guard !closing else { return }
-        closing = true
-        withAnimation(reduced ? nil : .timingCurve(0.28, 0.57, 0.22, 1, duration: 0.39), completionCriteria: .removed) {
-            opened = false
-        } completion: {
-            didClose()
+            .onChange(of: song.id) { scrub = nil; browsingLyrics = false; activity &+= 1 }
         }
     }
 
@@ -165,8 +105,10 @@ struct NowPlaying: View {
                                     Color.clear.frame(height: viewport)
                                         .overlay(alignment: .top) {
                                             LyricsView(song: song, preview: scrub, immersive: immersive,
-                                                       readingHeight: viewport, opening: !switchedPage)
+                                                       readingHeight: viewport, opening: !switchedPage,
+                                                       presented: visible, browsing: $browsingLyrics)
                                                 .id(song.id)
+                                                .simultaneousGesture(TapGesture().onEnded { reveal() })
                                                 .frame(height: wide ? viewport : viewport + 280)
                                         }
                                 } else {
@@ -203,8 +145,9 @@ struct NowPlaying: View {
     @State private var switchedPage = false
 
     private func change(_ target: Page) {
+        browsingLyrics = false
         switchedPage = true
-        withAnimation(reduced ? nil : .spring(duration: 0.46, bounce: 0.08)) {
+        withAnimation(reduced ? nil : .snappy) {
             controlsHidden = false
             activity &+= 1
             page = target == page ? .cover : target
@@ -226,7 +169,7 @@ struct NowPlaying: View {
                     radius: player.playing ? 19 : 8, y: player.playing ? 14 : 5)
             .scaleEffect(scale, anchor: .topLeading)
             .offset(x: x, y: y)
-            .animation(reduced ? nil : .spring(response: 0.48, dampingFraction: 0.82), value: player.playing)
+            .animation(reduced ? nil : .snappy, value: player.playing)
             .gesture(DragGesture(minimumDistance: 28).onEnded { drag in
                 let x = drag.translation.width, y = drag.translation.height
                 if abs(x) > abs(y), abs(x) > 70 { player.step(x < 0 ? 1 : -1) }
@@ -317,7 +260,7 @@ struct NowPlaying: View {
                 }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
                 Button { player.step(1) } label: { Image(systemName:"forward.fill").frame(maxWidth: .infinity, minHeight: 64) }
                     .accessibilityLabel("下一首")
-            }.font(.system(size: 32, weight: .medium)).buttonStyle(TransportPress()).padding(.vertical, 5)
+            }.font(.system(size: 32, weight: .medium)).buttonStyle(.plain).padding(.vertical, 5)
             VolumeRow()
             HStack(alignment: .center, spacing: 0) {
                 pageButton(.lyrics, "quote.bubble", "歌词").frame(maxWidth: .infinity)
@@ -390,61 +333,35 @@ private struct PlayerArtist: View {
     }
 }
 
-// Top, bottom and sides follow independent paths. During the drag the
-// player travels as a sheet. The lower edge folds in only near the dock.
-private struct PlayerZoom: AnimatableModifier {
-    let song: Song
-    let screen: CGRect
-    let mini: CGRect
-    var expansion: CGFloat
-    var pull: CGFloat
+// SwiftUI onAppear runs before the sheet's first visible frame. Use the
+// public appearance callbacks for readiness, including a cancelled drag.
+// This controller never handles gestures or drives the presentation.
+private struct PlayerVisibility: UIViewControllerRepresentable {
+    @Binding var visible: Bool
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(expansion, pull) }
-        set { expansion = newValue.first; pull = newValue.second }
+    final class Observer: UIViewController {
+        var visibilityChanged: ((Bool) -> Void)?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            visibilityChanged?(true)
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            visibilityChanged?(false)
+        }
     }
 
-    private func smooth(_ value: CGFloat) -> CGFloat {
-        let u = min(1, max(0, value))
-        return u * u * (3 - 2 * u)
+    func makeUIViewController(context: Context) -> Observer {
+        let observer = Observer()
+        observer.view.backgroundColor = .clear
+        observer.view.isUserInteractionEnabled = false
+        return observer
     }
 
-    func body(content: Content) -> some View {
-        let t = min(1, max(0, expansion))
-        let drag = min(max(0, pull * 0.94), screen.height * 0.68, max(0, mini.minY - screen.minY))
-        let corner = min(54, screen.width * 0.13)
-        let top = mini.minY + (screen.minY + drag - mini.minY) * t
-        let bottom = mini.maxY + (screen.maxY - mini.maxY) * smooth(t / 0.35) + drag * t
-        let height = max(mini.height, bottom - top)
-        let spread = 1 - pow(1 - t, 4)
-        let width = mini.width + (screen.width - mini.width) * spread
-        let x = mini.midX + (screen.midX - mini.midX) * spread
-        let radius = min(height / 2, corner * max(smooth(drag / 96), smooth((1 - t) / 0.17)))
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let full = smooth((t - 0.39) / 0.36)
-        let artwork = smooth((t - 0.08) / 0.62)
-        return content
-            .opacity(full)
-            .frame(width: width, height: height, alignment: .top)
-            .background {
-                ZStack {
-                    Rectangle().fill(.regularMaterial)
-                    PlayerBackground(song: song)
-                        .frame(width: screen.width, height: screen.height)
-                        .opacity(artwork)
-                }
-            }
-            .overlay(alignment: .top) {
-                // Keep this thumbnail decoded while the sheet is open. Inserting
-                // a new AsyncImage mid-dismissal flashes its placeholder.
-                MiniPlayer(song: song, compact: mini.width < 300) {}
-                    .frame(width: width, height: mini.height)
-                    .opacity(1 - full)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .clipShape(shape)
-            .position(x: x, y: top + height / 2)
+    func updateUIViewController(_ observer: Observer, context: Context) {
+        observer.visibilityChanged = { visible = $0 }
     }
 }
 
@@ -461,15 +378,5 @@ private struct PlayerBackground: View {
             LinearGradient(colors: [.black.opacity(0.23), .black.opacity(0.59)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }.animation(reduced ? nil : .easeInOut(duration: 0.6), value: song.id)
-    }
-}
-
-private struct TransportPress: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.contentShape(Rectangle())
-            .background { Circle().fill(.white.opacity(configuration.isPressed ? 0.15 : 0)) }
-            .scaleEffect(configuration.isPressed && !reduced ? 0.84 : 1)
-            .animation(reduced ? nil : .spring(duration: 0.26, bounce: 0.12), value: configuration.isPressed)
     }
 }

@@ -4,11 +4,18 @@ import SwiftUI
 struct CloudToneApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var player = Player()
-    @State private var miniFrame = CGRect.zero
     private enum Section { case discover, inbox, library, search }
     @State private var selection = Section.discover
     @State private var expanded = false
-    @State private var options = false
+    // The sheet binding may turn false before interactive dismissal finishes.
+    // Keep the underlying menu and alert presenter inactive until onDismiss.
+    @State private var playerSession = false
+
+    private func showPlayer() {
+        guard !playerSession, player.current != nil else { return }
+        playerSession = true
+        expanded = true
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -27,36 +34,18 @@ struct CloudToneApp: App {
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
-            .tabViewBottomAccessory(isEnabled: player.current != nil && !options) {
+            .tabViewBottomAccessory(isEnabled: player.current != nil) {
                 if let song = player.current {
-                    MiniAccessory(song: song) {
-                        if !options { expanded = true }
-                    } options: {
-                        if !expanded { options = true }
-                    }
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                            if !expanded && !options && frame.width > 0 && frame.height > 0 { miniFrame = frame }
-                        }
+                    MiniAccessory(song: song, expand: showPlayer)
+                        .allowsHitTesting(!playerSession)
                 }
             }
             .tint(.pink)
-            .allowsHitTesting(!expanded && !options)
-            .accessibilityHidden(expanded || options)
-            .overlay {
-                if options, let song = player.current {
-                    MiniOptions(song: song, source: miniFrame) { openPlayer in
-                        options = false
-                        expanded = openPlayer
-                    }
-                    .transition(.identity)
-                } else if expanded {
-                    NowPlaying(miniFrame: miniFrame) { expanded = false }
-                        .playbackErrors()
-                        .transition(.identity)
-                }
+            .sheet(isPresented: $expanded, onDismiss: { playerSession = false }) {
+                NowPlaying()
             }
-            .onChange(of: player.current?.id) { if player.current == nil { expanded = false; options = false } }
-            .playbackErrors(active: !expanded)
+            .onChange(of: player.current?.id) { if player.current == nil { expanded = false } }
+            .playbackErrors(active: !playerSession)
             .task { if player.gateway.isEmpty { await player.account.refresh() } }
             .onChange(of: phase) { if phase != .active { player.checkpoint(force: true) } }
             .environment(player)
@@ -71,15 +60,15 @@ private struct PlaybackErrors: ViewModifier {
     func body(content: Content) -> some View {
         content.alert("无法载入歌曲", isPresented: Binding(
             get: { active && player.collectionError != nil },
-            set: { if !$0 { player.collectionError = nil } }
+            set: { if active && !$0 { player.collectionError = nil } }
         )) { Button("好") {} } message: { Text(player.collectionError ?? "") }
         .alert("喜欢列表", isPresented: Binding(
             get: { active && player.account.likeError != nil },
-            set: { if !$0 { player.account.likeError = nil } }
+            set: { if active && !$0 { player.account.likeError = nil } }
         )) { Button("好") {} } message: { Text(player.account.likeError ?? "") }
         .alert("无法播放", isPresented: Binding(
             get: { active && player.errorMessage != nil },
-            set: { if !$0 { player.errorMessage = nil } }
+            set: { if active && !$0 { player.errorMessage = nil } }
         )) {
             Button("重试") { player.toggle() }
             Button("取消", role: .cancel) {}
