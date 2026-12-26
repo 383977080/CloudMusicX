@@ -7,17 +7,34 @@ struct MiniPlayer: View {
     @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.24))) private var translation: CGFloat = 0
     let song: Song
     let expand: () -> Void
+    @State private var movingRight = false
+
+    private var changeTransition: AnyTransition {
+        if reduced { return .opacity }
+        return .asymmetric(
+            insertion: .move(edge: movingRight ? .leading : .trailing).combined(with: .opacity),
+            removal: .move(edge: movingRight ? .trailing : .leading).combined(with: .opacity))
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             Button(action: expand) {
-                HStack(spacing: 10) {
-                    Artwork(url: song.art, radius: 6).frame(width: 34, height: 34)
-                    Text(song.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 10) {
+                        Artwork(url: song.art, radius: 6).frame(width: 36, height: 36)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(song.name).font(.subheadline.weight(.semibold))
+                            Text(song.artist).font(.caption).foregroundStyle(.secondary)
+                        }.lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .id(song.id)
+                    .transition(changeTransition)
                     .offset(x: reduced ? 0 : translation)
-                    .clipped()
+                }
+                .animation(reduced ? .linear(duration: 0.12) : .smooth(duration: 0.32), value: song.id)
+                .clipped()
+                .contentShape(Rectangle())
             }
             Button { player.toggle() } label: {
                 Group {
@@ -37,8 +54,11 @@ struct MiniPlayer: View {
                 .updating($translation) { drag, value, _ in
                     let delta = drag.translation
                     if abs(delta.width) > abs(delta.height) * 1.5 {
-                        value = max(-48, min(48, delta.width * 0.42))
+                        value = max(-74, min(74, delta.width * 0.55))
                     }
+                }
+                .onChanged { drag in
+                    if abs(drag.translation.width) > 12 { movingRight = drag.translation.width > 0 }
                 }
                 .onEnded { drag in
                     guard let step = MiniSwipe.step(x: drag.translation.width, y: drag.translation.height) else { return }
@@ -62,12 +82,12 @@ struct MiniPlayer: View {
 }
 
 struct NowPlaying: View {
-    private enum Page { case cover, lyrics, queue }
+    private enum Page: String { case cover, lyrics, queue }
     @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @State private var page = Page.cover
+    @AppStorage("player.page") private var page = Page.cover
     @State private var controlsHidden = false
     @State private var activity = 0
     @State private var choosingRoute = false
@@ -90,28 +110,15 @@ struct NowPlaying: View {
 
     @State private var scrub: Double?
     @Namespace private var artwork
-    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.35, bounce: 0)))
-    private var slide: CGFloat = 0
-    @State private var closingSlide: CGFloat?
-
     var body: some View {
         if let song = player.current {
             GeometryReader { geo in
-                let safe = geo.safeAreaInsets
-                let distance = reduced ? 0 : (closingSlide ?? slide)
-                let progress = min(1, max(0, distance / 105))
-                let radius = min(54, geo.size.width * 0.13) * progress * (2 - progress)
+                // The system zoom owns interactive dismissal and its rounded
+                // outline. Keep a single stable layout for the entire gesture.
                 playerContent(song, size: geo.size)
                     .frame(width: geo.size.width, height: geo.size.height)
-                    // Include the safe areas and the enlarged, blurred artwork
-                    // inside the same continuous outline before scaling.
-                    .padding(safe)
-                    .background { backdrop(song) }
-                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                    .scaleEffect(1 - min(0.065, distance / 3500), anchor: .top)
-                    .offset(x: -safe.leading, y: distance - safe.top)
+                    .background { backdrop(song).ignoresSafeArea() }
             }
-            .presentationBackground(.clear)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { reveal() })
             .simultaneousGesture(DragGesture(minimumDistance: 3).updating($dragging) { _, value, _ in
@@ -123,29 +130,10 @@ struct NowPlaying: View {
                 guard !Task.isCancelled, token == idleKey else { return }
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.4)) { controlsHidden = true }
             }
-            .simultaneousGesture(dismissGesture)
             .preferredColorScheme(.dark)
             .tint(.white)
             .onChange(of: song.id) { scrub = nil; activity &+= 1 }
         }
-    }
-
-    private var dismissGesture: some Gesture {
-        DragGesture(minimumDistance: 16)
-            .updating($slide) { value, offset, _ in
-                guard page == .cover || value.startLocation.y < 50 else { return }
-                if value.translation.height > abs(value.translation.width) * 1.4 {
-                    offset = value.translation.height * 0.75
-                }
-            }.onEnded { value in
-                guard page == .cover || value.startLocation.y < 50,
-                      value.translation.height > abs(value.translation.width) * 1.4,
-                      value.predictedEndTranslation.height > 175 else { return }
-                // Keep the rounded outline until the zoom to the mini player
-                // takes over, even after GestureState resets on finger-up.
-                closingSlide = value.translation.height * 0.75
-                dismiss()
-            }
     }
 
     private func backdrop(_ song: Song) -> some View {

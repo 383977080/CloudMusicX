@@ -63,7 +63,7 @@ struct Search: View {
                                 Text("浏览类别").font(.title2.bold())
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 250), spacing: 12)], spacing: 12) {
                                     ForEach(BrowseCategory.all) { item in
-                                        NavigationLink { CategoryPage(name: item.name) } label: {
+                                        CardLink { CategoryPage(name: item.name) } label: {
                                             CategoryTile(item: item)
                                         }.buttonStyle(.plain)
                                     }
@@ -229,7 +229,7 @@ private struct CategoryPage: View {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 228), spacing: 14)], spacing: 20) {
                             ForEach(lists) { list in
-                                NavigationLink { PlaylistView(list: list) } label: {
+                                CardLink { PlaylistView(list: list) } label: {
                                     VStack(alignment: .leading, spacing: 8) {
                                         Artwork(url: list.art, radius: 12, pixels: 500).aspectRatio(1, contentMode: .fit)
                                         Text(list.name).lineLimit(2, reservesSpace: true)

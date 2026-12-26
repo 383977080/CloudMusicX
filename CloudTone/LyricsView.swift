@@ -132,10 +132,11 @@ private struct SyncedLyrics: View {
             Group {
                 if current {
                     let end = index + 1 < lines.count ? lines[index+1].time : min(player.duration, verse.time + 6)
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || preview != nil)) { _ in
+                    TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !player.playing || preview != nil)) { _ in
                         let time = preview ?? player.lyricTime
                         Text(verse.text)
-                            .textRenderer(LyricFill(progress: verse.highlight(at: time, until: end)))
+                            .textRenderer(LyricFill(progress: verse.highlight(at: time, until: end),
+                                                    motion: !reduceMotion, glow: !reduceTransparency))
                     }
                 } else {
                     Text(verse.text).opacity(browsing ? 0.68 : 0.46)
@@ -158,28 +159,52 @@ private struct SyncedLyrics: View {
 // Draw in layout order so the leading edge follows wrapped lines and glyph widths.
 private struct LyricFill: TextRenderer {
     let progress: Double
+    let motion: Bool
+    let glow: Bool
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         var index = 0
         for line in layout {
             for run in line {
                 for glyph in run {
-                    let amount = min(1, max(0, progress - Double(index)))
+                    let phase = progress - Double(index)
                     index += 1
-                    if amount < 1 {
-                        var dim = context
-                        dim.opacity = 0.52
-                        dim.draw(glyph)
+                    let amount = min(1, max(0, phase))
+                    let rect = glyph.typographicBounds.rect
+                    var ink = context
+                    if amount == 0 || amount == 1 || rect.width <= 0 {
+                        ink.opacity = amount == 0 ? 0.47 : 1
+                        ink.draw(glyph)
+                        continue
                     }
-                    if amount >= 1 {
-                        context.draw(glyph)
-                    } else if amount > 0 {
-                        var lit = context
-                        var rect = glyph.typographicBounds.rect
-                        rect.size.width *= amount
-                        lit.clip(to: Path(rect))
-                        lit.draw(glyph)
+
+                    // The pulse is a pure function of playback time. It settles
+                    // to zero at both word boundaries, including silent gaps.
+                    let pulse = CGFloat(sin(.pi * amount))
+                    if motion {
+                        let scale = 1 + pulse * 0.055
+                        ink.translateBy(x: rect.midX, y: rect.midY - rect.height * 0.075 * pulse)
+                        ink.scaleBy(x: scale, y: scale)
+                        ink.translateBy(x: -rect.midX, y: -rect.midY)
                     }
+                    var dim = ink
+                    dim.opacity = 0.47
+                    dim.draw(glyph)
+                    let front = rect.minX + rect.width * CGFloat(amount)
+                    let feather = min(7, rect.width * 0.25) * pulse
+                    if glow {
+                        var halo = ink
+                        halo.opacity = 0.85 * Double(pulse)
+                        halo.addFilter(.blur(radius: max(2, rect.height * 0.16)))
+                        halo.draw(glyph)
+                    }
+                    ink.clipToLayer { mask in
+                        mask.fill(Path(rect.insetBy(dx: -1, dy: -2)), with: .linearGradient(
+                            Gradient(colors: [.white, .clear]),
+                            startPoint: CGPoint(x: front - feather, y: rect.midY),
+                            endPoint: CGPoint(x: front + feather, y: rect.midY)))
+                    }
+                    ink.draw(glyph)
                 }
             }
         }

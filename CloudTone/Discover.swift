@@ -8,6 +8,7 @@ struct Discover: View {
     @State private var failure: String?
     @State private var login = false
     @State private var preferences = false
+    @Namespace private var cards
     @State private var recommendation: RecommendationKind?
     @State private var reload = 0
     @State private var category = "全部"
@@ -68,6 +69,7 @@ struct Discover: View {
         .navigationTitle("发现")
         .navigationDestination(item: $recommendation) { kind in
             RecommendationPage(kind: kind, seed: seed, initialDaily: daily)
+                .navigationTransition(.zoom(sourceID: kind, in: cards))
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -133,6 +135,7 @@ struct Discover: View {
                             min(316, width * 0.68)
                         }
                         .contentShape(.interaction, RoundedRectangle(cornerRadius: 17))
+                        .cardOrigin(kind, in: cards)
                         .musicMenu {
                             Button("查看" + kind.rawValue, systemImage: "arrow.right.circle") { recommendation = kind }
                             if kind == .daily {
@@ -163,7 +166,7 @@ struct Discover: View {
     }
 
     private func card(_ list: Playlist) -> some View {
-        NavigationLink { PlaylistView(list: list) } label: {
+        CardLink { PlaylistView(list: list) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Artwork(url: list.art, radius: 13, pixels: 500).aspectRatio(1, contentMode: .fit)
                 Text(list.name).lineLimit(2).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
@@ -186,7 +189,7 @@ struct Discover: View {
 
     private func songShelf(_ title: String, _ songs: [Song]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink { TrackList(songs: songs).navigationTitle(title) } label: {
+            CardLink { TrackList(songs: songs).navigationTitle(title) } label: {
                 HStack(spacing: 5) {
                     Text(title).font(.title2.bold())
                     Image(systemName:"chevron.right").font(.headline).foregroundStyle(.secondary)

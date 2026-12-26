@@ -48,6 +48,32 @@ struct CoreTests {
         precondition(basic.highlight(at: 6, until: 0) == 4)
         precondition(Verse.parseYRC("invalid").isEmpty && Verse.current(in: [], at: 3) == nil)
         print("PASS: YRC onsets, gaps, Unicode, word subdivision, seek, malformed rows and LRC timing")
+        let timing = Verse.parseYRC("\u{feff}" + #"""
+        {"t":0,"c":[{"tx":"测试"},{"tx":"说明"}]}
+        [2000,2000](2000,800,0)ab (2500,500,0)甲(注)(3400,0,0)乙
+        [5000,1000](5000,600,0)好(4900,20,0)错
+        """#)
+        precondition(timing.count == 2 && timing[0].text == "测试说明")
+        precondition(timing[1].text == "ab 甲(注)乙")
+        precondition(timing[1].cues[1].end == 2.5 && timing[1].cues[2].start == 2.5)
+        precondition(timing[1].highlight(at: 3.2, until: 4) == 7)
+        precondition(timing[1].highlight(at: 3.4, until: 4) == 8)
+        precondition(Verse.parseYRC(#"{"t":0,"c":[{"tx":"metadata"}]}"#).isEmpty)
+        print("PASS: YRC credits, BOM, overlap, whitespace, gaps and zero-length cues")
+        let mailbox = try JSONDecoder().decode(MailPage<Conversation>.self, from: Data(#"""
+        {"code":200,"msgs":[{"fromUser":{"userId":1},"toUser":{"userId":2,"nickname":"演示"},"lastMsg":"{\"msg\":\"测试\"}","newMsgCount":1}]}
+        """#.utf8))
+        let conversations = try mailbox.entries()
+        precondition(conversations[0].peer(owner: 1)?.name == "演示")
+        precondition(conversations[0].peer(owner: 2)?.id == 1 && conversations[0].lastMsg?.text == "测试")
+        let messages = try JSONDecoder().decode(MailPage<MailItem>.self, from: Data(#"""
+        {"code":200,"msgs":[{"id":27,"time":999,"msg":{"song":{"name":"示例"}}},{"id":28,"time":1000,"msg":"普通文字"}]}
+        """#.utf8))
+        let entries = try messages.entries()
+        precondition(entries[0].msg.text == "♫ 示例" && entries[1].msg.text == "普通文字")
+        let expired = try JSONDecoder().decode(MailPage<Conversation>.self, from: Data(#"{"code":301}"#.utf8))
+        precondition((try? expired.entries()) == nil)
+        print("PASS: private mail peers, nested messages, shared titles, plain text and expired login")
         var queue = PlayQueue()
         precondition(!queue.advance(1, automatic: true))
         queue.load([first, first, next], startingAt: first)

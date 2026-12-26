@@ -445,3 +445,29 @@ final class LoginAttempt {
         accepted = true
     }
 }
+
+// Private messages always use the signed-in, ephemeral official session.
+extension Account {
+    func inbox(owner: Int, offset: Int) async throws -> MailPage<Conversation> {
+        guard profile?.userId == owner else { throw CatalogError.service(301) }
+        return try await api.call("msg/private/users", [
+            "offset": String(offset), "limit": "30", "total": "true"
+        ])
+    }
+
+    func history(owner: Int, peer: Int, before: Int64) async throws -> MailPage<MailItem> {
+        guard profile?.userId == owner else { throw CatalogError.service(301) }
+        return try await api.call("msg/private/history", [
+            "userId": String(peer), "time": String(before), "limit": "30", "total": "true"
+        ])
+    }
+
+    func reply(owner: Int, peer: Int, text: String) async throws {
+        struct Result: Decodable { let code: Int; let message: String?; let msg: String? }
+        guard profile?.userId == owner, peer > 0, peer != owner else { throw CatalogError.service(301) }
+        let result: Result = try await api.call("msg/private/send", [
+            "type": "text", "msg": text, "userIds": "[\(peer)]"
+        ])
+        guard result.code == 200 else { throw MailError(code: result.code, message: result.message ?? result.msg) }
+    }
+}

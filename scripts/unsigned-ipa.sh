@@ -22,7 +22,7 @@ case "$sdk" in
     26.*) target=26.1 ;;
 esac
 echo "iOS SDK $sdk, minimum iOS $target"
-xcrun swiftc CloudTone/Catalog.swift CloudTone/Queue.swift Tests/CoreTests.swift -o "$work/tests"
+xcrun swiftc CloudTone/Catalog.swift CloudTone/Queue.swift CloudTone/Messages.swift Tests/CoreTests.swift -o "$work/tests"
 "$work/tests"
 xcodebuild build -project CloudTone.xcodeproj -scheme CloudTone \
   -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \

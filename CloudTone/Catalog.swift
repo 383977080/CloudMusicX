@@ -290,9 +290,25 @@ struct Verse: Equatable, Sendable {
     var cues: [Cue] = []
 
     static func parseYRC(_ input: String) -> [Verse] {
+        // Timestamps on YRC syllables are absolute milliseconds, not offsets
+        // from the line. Only numeric tags delimit syllables; keep punctuation.
+        struct Credit: Decodable {
+            struct Part: Decodable { let tx: String }
+            let t: Int
+            let c: [Part]
+        }
         guard let pattern = try? NSRegularExpression(pattern: #"\((\d+),(\d+)(?:,-?\d+)?\)"#) else { return [] }
         var lines = [Verse]()
-        for row in input.split(whereSeparator: \.isNewline) {
+        var credits = [Verse]()
+        for raw in input.split(whereSeparator: \.isNewline) {
+            let row = raw.drop(while: { $0.isWhitespace || $0 == "\u{feff}" })
+            if row.first == "{" {
+                if let credit = try? JSONDecoder().decode(Credit.self, from: Data(row.utf8)), credit.t >= 0 {
+                    let text = credit.c.map(\.tx).joined().trimmingCharacters(in: .whitespaces)
+                    if !text.isEmpty { credits.append(Verse(time: Double(credit.t) / 1000, text: text)) }
+                }
+                continue
+            }
             guard row.first == "[", let closing = row.firstIndex(of: "]") else { continue }
             let header = row[..<closing].dropFirst().split(separator: ",")
             guard header.count == 2, let start = Int(header[0]), start >= 0,
@@ -301,26 +317,42 @@ struct Verse: Equatable, Sendable {
             let tags = pattern.matches(in: body as String, range: NSRange(location: 0, length: body.length))
             var text = ""
             var cues = [Cue]()
+            var previous = -1
             for (index, tag) in tags.enumerated() {
                 let lower = NSMaxRange(tag.range)
                 let upper = index + 1 < tags.count ? tags[index + 1].range.location : body.length
                 let word = body.substring(with: NSRange(location: lower, length: upper - lower))
                 guard !word.isEmpty, let from = Int(body.substring(with: tag.range(at: 1))),
                       let span = Int(body.substring(with: tag.range(at: 2))) else { continue }
-                let count = word.count
-                let step = Double(span) / 1000 / Double(count)
+                guard from >= previous, from >= start - 100, Double(from) <= Double(start) + Double(duration) else {
+                    cues.removeAll()
+                    break
+                }
+                previous = from
                 let onset = Double(from) / 1000
-                for n in 0..<count {
-                    cues.append(Cue(start: onset + Double(n) * step, end: onset + Double(n + 1) * step))
+                // Clamp overlapping intervals before subdividing. Trailing spaces
+                // appear at the boundary and consume no part of the sung word.
+                var end = min(Double(from) + Double(span), Double(start) + Double(duration)) / 1000
+                if index + 1 < tags.count, let next = Int(body.substring(with: tags[index+1].range(at: 1))) {
+                    end = min(end, Double(next) / 1000)
+                }
+                let count = word.filter { !$0.isWhitespace }.count
+                let step = max(0, end - onset) / Double(max(1, count))
+                var time = onset
+                for char in word {
+                    let finish = char.isWhitespace ? time : time + step
+                    cues.append(Cue(start: time, end: finish))
+                    time = finish
                 }
                 text += word
             }
-            guard !text.trimmingCharacters(in: .whitespaces).isEmpty, text.count == cues.count,
-                  let first = cues.first, first.start >= Double(start) / 1000 - 0.1,
-                  first.start <= (Double(start) + Double(duration)) / 1000,
-                  zip(cues, cues.dropFirst()).allSatisfy({ $0.start <= $1.start }) else { continue }
+            guard !text.trimmingCharacters(in: .whitespaces).isEmpty, text.count == cues.count else { continue }
             lines.append(Verse(time: Double(start) / 1000, text: text, cues: cues))
         }
+        // A metadata-only YRC response must still fall back to LRC.
+        guard !lines.isEmpty else { return [] }
+        let occupied = Set(lines.map(\.time))
+        lines.append(contentsOf: credits.filter { !occupied.contains($0.time) })
         return lines.sorted { $0.time < $1.time }
     }
 

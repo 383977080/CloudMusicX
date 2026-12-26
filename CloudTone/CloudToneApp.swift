@@ -13,10 +13,13 @@ struct CloudToneApp: App {
                 Tab("发现", systemImage: "music.note.house.fill") {
                     NavigationStack { Discover() }
                 }
+                Tab("私信", systemImage: "bubble.left.and.bubble.right.fill") {
+                    Inbox()
+                }
                 Tab("我的", systemImage: "person.crop.circle.fill") {
                     NavigationStack { Library() }
                 }
-                Tab("搜索", systemImage: "magnifyingglass") {
+                Tab("搜索", systemImage: "magnifyingglass", role: .search) {
                     NavigationStack { Search() }
                 }
             }

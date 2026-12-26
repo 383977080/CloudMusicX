@@ -160,7 +160,7 @@ struct RecommendationPage: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 190), spacing: 20)], spacing: 22) {
                 ForEach(result.artists) { person in
-                    NavigationLink { PerformerSongs(artist: person) } label: {
+                    CardLink { PerformerSongs(artist: person) } label: {
                         VStack(spacing: 10) {
                             Artwork(url: person.image, radius: 0, pixels: 400)
                                 .aspectRatio(1, contentMode: .fit).clipShape(Circle())
