@@ -1,4 +1,4 @@
-# CloudMusicX 1.16 · iOS 27
+# CloudMusicX 1.17 · iOS 27
 
 ## 1.10 边缘检查
 
@@ -94,3 +94,7 @@ SwiftUI 客户端，目标系统 iOS 27。使用 Xcode 27 打开 CloudTone.xcode
 设计参考 [MeloX 的全屏转场](https://github.com/youshen2/MeloX/blob/3ab37b70fd159a54cbf56479831f89bae4bd3e20/MeloX/App/ContentView.swift#L107-L140)、[播放条封面](https://github.com/youshen2/MeloX/blob/3ab37b70fd159a54cbf56479831f89bae4bd3e20/MeloX/Features/Player/MiniPlayer/MiniPlayerView.swift#L14-L23) 和 [歌词动效参数](https://github.com/youshen2/MeloX/blob/3ab37b70fd159a54cbf56479831f89bae4bd3e20/MeloX/Core/Lyrics/AppleMusicLyricsMotionProfile.swift)。使用 SwiftUI 系统缩放和弹簧。高亮继续由 AVPlayer 时间驱动，后续行错时跟随，快句缩短延迟。使用测试时间戳检查长音、换行、快速切换、跳转、减弱动态效果和提高对比度。
 
 缩小时播放键与搜索键在同一横向布局分配宽度，搜索有单独的 48 点点击区域。上滑时检查二者始终分开。测试长歌名截断、点击播放、右侧搜索、从缩小状态展开再收起。
+
+## 1.17 底栏缩放回归检查
+
+四个标签始终同组。使用长歌名，在「发现」和「我的」分别慢速、快速上滑，录制并逐帧查看底栏。播放键和右端按键应保持并排，右端从下一首切换成搜索，图标不能横穿播放键。检查滑动反向、缩小后展开和收回播放器、点右端进入搜索，以及点左侧系统标签恢复。系统决定何时恢复完整底栏。

@@ -7,6 +7,8 @@ struct MiniPlayer: View {
     let song: Song
     let playback: Namespace.ID
     let expand: () -> Void
+    let search: () -> Void
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
         HStack(spacing: 4) {
@@ -21,71 +23,63 @@ struct MiniPlayer: View {
                 }.lineLimit(1)
                 .truncationMode(.tail)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .clipped()
             }.contentShape(Rectangle())
             .onTapGesture(perform: expand)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { expand() }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            transport
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .contentShape(Rectangle())
+    }
+
+    // The accessory owns the glass and the minimization animation. Keep both
+    // controls in one fixed-width row, including during interactive reversal.
+    private var transport: some View {
+        let compact = placement == .inline
+        return HStack(spacing: 8) {
             Button { player.toggle() } label: {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
                 }.frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
-                .accessibilityIdentifier("mini.playPause")
+            }
+            .accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
+            .accessibilityIdentifier("mini.playPause")
+
+            // Switch the symbol on the existing button. Inserting a glass
+            // view here gives it a separate transition across the play icon.
+            Button {
+                if compact { search() } else { player.step(1) }
+            } label: {
+                Image(systemName: compact ? "magnifyingglass" : "forward.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .contentTransition(.identity)
+                    .frame(width: 48, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(compact ? "搜索" : "下一首")
+            .accessibilityIdentifier(compact ? "mini.search" : "mini.next")
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 10)
-        .contentShape(Rectangle())
+        .fixedSize()
+        .layoutPriority(1)
     }
 }
 
 struct MiniAccessory: View {
     @Environment(Player.self) private var player
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let song: Song
     let playback: Namespace.ID
     let expand: () -> Void
     let search: () -> Void
 
     var body: some View {
-        // Keep the same trailing slot in both placements. Inserting a new
-        // sibling while the system is resizing the accessory lets it animate
-        // across the play button, even if the final hit regions are disjoint.
-        HStack(spacing: 8) {
-            controls.frame(minWidth: 0, maxWidth: .infinity)
-            trailingAction
-                .frame(width: 48, height: 48)
-                .layoutPriority(1)
-        }
-        .padding(.trailing, 4)
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder private var trailingAction: some View {
-        if placement == .inline {
-            Button(action: search) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 20, weight: .medium))
-                    .frame(width: 48, height: 48)
-                    .contentShape(Circle())
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("搜索")
-            .accessibilityIdentifier("mini.search")
-        } else {
-            Button { player.step(1) } label: {
-                Image(systemName: "forward.fill")
-                    .frame(width: 48, height: 48)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("下一首")
-        }
-    }
-
-    private var controls: some View {
-        MiniPlayer(song: song, playback: playback, expand: expand)
+        MiniPlayer(song: song, playback: playback, expand: expand, search: search)
             .contentShape(.contextMenuPreview, Capsule())
             .contextMenu {
                 Button("正在播放", systemImage: "arrow.up.left.and.arrow.down.right", action: expand)
