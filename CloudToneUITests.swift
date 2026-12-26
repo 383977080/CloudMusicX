@@ -109,7 +109,7 @@ final class CloudToneUITests: XCTestCase {
         XCTAssertFalse(close.exists)
         tab("发现",0.16)
         capture("19-home",0.5)
-        point(0.36,0.65).swipeUp()
+        point(0.36,0.65).press(forDuration: 0.06, thenDragTo: point(0.36,0.20))
         capture("20-discover-inline",1)
         if search.exists {
             XCTAssertLessThanOrEqual(play.frame.maxX,search.frame.minX)
