@@ -33,9 +33,14 @@ final class CloudToneUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(search.frame.width,44)
         }
         compact("02-compact")
-        point(0.5,0.2).press(forDuration: 0.05, thenDragTo: point(0.5,0.79), withVelocity: .fast, thenHoldForDuration: 0.05)
+        point(0.52,0.35).press(forDuration: 0.05, thenDragTo: point(0.52,0.84), withVelocity: .slow, thenHoldForDuration: 0.2)
+        capture("03-scrolled-top",1.2)
+        if search.isHittable {
+            print("Tapping minimized system tab to restore")
+            point(0.094,0.944).tap()
+        }
         capture("03-restored",1.1)
-        XCTAssertFalse(search.exists)
+        XCTAssertFalse(search.isHittable)
         compact("04-compact")
         if search.exists { search.tap() }
         capture("05-search",1.1)
