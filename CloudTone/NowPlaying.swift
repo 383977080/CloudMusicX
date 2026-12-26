@@ -435,13 +435,13 @@ private struct PlayerZoom: AnimatableModifier {
                 }
             }
             .overlay(alignment: .top) {
-                if t < 0.75 {
-                    MiniPlayer(song: song, compact: mini.width < 300) {}
-                        .frame(width: width, height: mini.height)
-                        .opacity(1 - full)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+                // Keep this thumbnail decoded while the sheet is open. Inserting
+                // a new AsyncImage mid-dismissal flashes its placeholder.
+                MiniPlayer(song: song, compact: mini.width < 300) {}
+                    .frame(width: width, height: mini.height)
+                    .opacity(1 - full)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
             .clipShape(shape)
             .position(x: x, y: top + height / 2)
