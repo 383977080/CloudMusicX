@@ -6,7 +6,6 @@ struct MiniPlayer: View {
     @Environment(Player.self) private var player
     let song: Song
     let playback: Namespace.ID
-    let compact: Bool
     let expand: () -> Void
 
     var body: some View {
@@ -32,18 +31,12 @@ struct MiniPlayer: View {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
-                }.frame(width: 44, height: 44)
+                }.frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel(player.playing || player.loading ? "暂停" : "播放")
                 .accessibilityIdentifier("mini.playPause")
-            if !compact {
-                Button { player.step(1) } label: {
-                    Image(systemName: "forward.fill").frame(width: 44, height: 44)
-                }.accessibilityLabel("下一首")
-            }
         }
         .buttonStyle(.plain)
-        .padding(.leading, compact ? 9 : 12)
-        .padding(.trailing, compact ? 0 : 12)
+        .padding(.leading, 10)
         .contentShape(Rectangle())
     }
 }
@@ -57,31 +50,42 @@ struct MiniAccessory: View {
     let search: () -> Void
 
     var body: some View {
-        // Keep tab roles stable throughout the system's minimization. Reserve
-        // the trailing hit target in the same layout pass as the compact player.
+        // Keep the same trailing slot in both placements. Inserting a new
+        // sibling while the system is resizing the accessory lets it animate
+        // across the play button, even if the final hit regions are disjoint.
         HStack(spacing: 8) {
-            controls
-                .frame(minWidth: 0, maxWidth: .infinity)
-            if placement == .inline {
-                Button(action: search) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 20, weight: .medium))
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .padding(.trailing, 4)
-                .fixedSize()
+            controls.frame(minWidth: 0, maxWidth: .infinity)
+            trailingAction
+                .frame(width: 48, height: 48)
                 .layoutPriority(1)
-                .accessibilityLabel("搜索")
-                .accessibilityIdentifier("mini.search")
+        }
+        .padding(.trailing, 4)
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var trailingAction: some View {
+        if placement == .inline {
+            Button(action: search) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 20, weight: .medium))
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
             }
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("搜索")
+            .accessibilityIdentifier("mini.search")
+        } else {
+            Button { player.step(1) } label: {
+                Image(systemName: "forward.fill")
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("下一首")
         }
     }
 
     private var controls: some View {
-        MiniPlayer(song: song, playback: playback, compact: placement == .inline, expand: expand)
+        MiniPlayer(song: song, playback: playback, expand: expand)
             .contentShape(.contextMenuPreview, Capsule())
             .contextMenu {
                 Button("正在播放", systemImage: "arrow.up.left.and.arrow.down.right", action: expand)
